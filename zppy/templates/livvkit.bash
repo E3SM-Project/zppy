@@ -1,5 +1,5 @@
 #!/bin/bash
-{% include 'inclusions/slurm_header.bash' %}
+{% include 'inclusions/batch_header.bash' %}
 {% include 'inclusions/boilerplate.bash' %}
 echo
 echo ===== ACTIVATE ENVIRONMENT =====
