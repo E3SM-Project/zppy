@@ -79,9 +79,75 @@ class SlurmScheduler(Scheduler):
         return output.split()[-1]
 
 
+class FluxScheduler(Scheduler):
+    """Flux: jobs are submitted with ``flux batch``."""
+
+    name = "flux"
+
+    # Flux has no equivalent of `sbatch --export=NONE`, so start the job from
+    # an empty environment and keep only what identifies the user. The job
+    # script sets up everything else through `environment_commands`, which is
+    # what keeps a conda environment active in the submitting shell from
+    # leaking into the job.
+    CLEAN_ENVIRONMENT = [
+        "--env=-*",
+        "--env=HOME",
+        "--env=USER",
+        "--env=LOGNAME",
+        "--env=FLUX_F58_FORCE_ASCII=1",
+    ]
+
+    def get_submit_command(
+        self, script_file: str, export: str, dependency_ids: List[str]
+    ) -> str:
+        # FLUX_F58_FORCE_ASCII makes `flux batch` print ids as `f3oQ...`
+        # rather than with the Unicode `ƒ`, so they stay plain ASCII in
+        # status files and jobids.txt.
+        args = ["env", "FLUX_F58_FORCE_ASCII=1", "flux", "batch"]
+        if export != "ALL":
+            args.extend(self.CLEAN_ENVIRONMENT)
+        args.extend(f"--dependency=afterok:{job_id}" for job_id in dependency_ids)
+        args.append(script_file)
+        return " ".join(args)
+
+    def parse_job_id(self, output: str) -> str:
+        # `flux batch` prints nothing but the id of the job it submitted
+        tokens = output.split()
+        if len(tokens) != 1:
+            raise ValueError(f"flux batch did not report a submitted job: {output}")
+        return tokens[0]
+
+
 SCHEDULERS: Dict[str, Type[Scheduler]] = {
     SlurmScheduler.name: SlurmScheduler,
+    FluxScheduler.name: FluxScheduler,
 }
+
+
+def flux_duration(walltime: str) -> str:
+    """
+    Convert a Slurm-style wall time to a Flux duration.
+
+    zppy's ``walltime`` is ``[DD-]HH:MM:SS`` (or ``MM:SS``, or ``MM``), as
+    Slurm takes it. Flux takes a duration such as ``7200s`` instead and
+    rejects ``HH:MM:SS``.
+    """
+    days = 0
+    clock = walltime.strip()
+    if "-" in clock:
+        day_part, clock = clock.split("-", 1)
+        days = int(day_part)
+    parts = [int(part) for part in clock.split(":")]
+    if len(parts) == 1:
+        hours, minutes, seconds = 0, parts[0], 0
+    elif len(parts) == 2:
+        hours, minutes, seconds = 0, parts[0], parts[1]
+    elif len(parts) == 3:
+        hours, minutes, seconds = parts
+    else:
+        raise ValueError(f"Cannot convert walltime '{walltime}' to a Flux duration")
+    total = ((days * 24 + hours) * 60 + minutes) * 60 + seconds
+    return f"{total}s"
 
 
 def get_scheduler(name: str) -> Scheduler:

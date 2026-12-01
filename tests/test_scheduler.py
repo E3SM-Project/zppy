@@ -1,14 +1,15 @@
+import configparser
 import os
 from typing import List
 
-import jinja2
 import pytest
 from configobj import ConfigObj
 from validate import Validator
 
 import zppy.utils
-from zppy.scheduler import SlurmScheduler, get_scheduler
-from zppy.utils import DependencySkipError, submit_script
+from zppy.__main__ import _set_scheduler
+from zppy.scheduler import FluxScheduler, SlurmScheduler, flux_duration, get_scheduler
+from zppy.utils import DependencySkipError, initialize_template, submit_script
 
 TEMPLATE_DIR = os.path.join("zppy", "templates")
 DEFAULT_INI = os.path.join("zppy", "defaults", "default.ini")
@@ -54,9 +55,11 @@ def fake_sbatch(monkeypatch):
 
 
 def _render(template_name, **context):
-    loader = jinja2.FileSystemLoader(searchpath=TEMPLATE_DIR)
-    env = jinja2.Environment(loader=loader)
-    return env.get_template(template_name).render(**context)
+    # the same template environment, with its filters, that zppy itself uses
+    template, _ = initialize_template(
+        {"default": {"templateDir": TEMPLATE_DIR}}, template_name
+    )
+    return template.render(**context)
 
 
 def _write_status(path, text):
@@ -251,13 +254,198 @@ def _validate(default_lines):
     return config, config.validate(Validator())
 
 
-def test_scheduler_defaults_to_slurm():
+def test_scheduler_defaults_to_inferred():
+    # empty means "the scheduler mache lists for the machine"
     config, result = _validate([])
     assert result is True
-    assert config["default"]["scheduler"] == "slurm"
+    assert config["default"]["scheduler"] == ""
+
+
+def test_scheduler_accepts_flux():
+    config, result = _validate(['scheduler = "flux"'])
+    assert result is True
+    assert config["default"]["scheduler"] == "flux"
 
 
 def test_scheduler_rejects_unsupported_value():
     _, result = _validate(['scheduler = "pbs"'])
     assert result is not True
     assert result["default"]["scheduler"] is not True
+
+
+# Flux ########################################################################
+
+
+def test_get_scheduler_flux():
+    assert isinstance(get_scheduler("flux"), FluxScheduler)
+
+
+def test_flux_submit_command_cleans_environment():
+    command = FluxScheduler().get_submit_command("job.bash", "NONE", [])
+    assert command == (
+        "env FLUX_F58_FORCE_ASCII=1 flux batch --env=-* --env=HOME --env=USER "
+        "--env=LOGNAME --env=FLUX_F58_FORCE_ASCII=1 job.bash"
+    )
+
+
+def test_flux_submit_command_export_all_with_dependencies():
+    command = FluxScheduler().get_submit_command("job.bash", "ALL", ["f1", "f2"])
+    assert command == (
+        "env FLUX_F58_FORCE_ASCII=1 flux batch "
+        "--dependency=afterok:f1 --dependency=afterok:f2 job.bash"
+    )
+
+
+def test_flux_parse_job_id():
+    assert FluxScheduler().parse_job_id("f3oQqL9R6GJ3") == "f3oQqL9R6GJ3"
+
+
+@pytest.mark.parametrize("output", ["", "flux-batch: ERROR: unknown queue"])
+def test_flux_parse_job_id_rejects_other_output(output):
+    with pytest.raises(ValueError):
+        FluxScheduler().parse_job_id(output)
+
+
+def test_submit_script_flux(tmp_path, fake_sbatch):
+    waiting = _write_status(tmp_path / "waiting.status", "WAITING f3oQqL9R6GJ3\n")
+    fake_sbatch.stdout = b"f4AbCdEfGhJk\n"
+    status_file = str(tmp_path / "task.status")
+    jobid = submit_script(
+        "task.bash",
+        status_file,
+        "NONE",
+        str(tmp_path / "jobids.txt"),
+        dependFiles=[waiting],
+        scheduler="flux",
+    )
+    assert jobid == "f4AbCdEfGhJk"
+    command = fake_sbatch.commands[0]
+    assert command[:4] == ["env", "FLUX_F58_FORCE_ASCII=1", "flux", "batch"]
+    assert "--dependency=afterok:f3oQqL9R6GJ3" in command
+    assert command[-1] == "task.bash"
+    with open(status_file) as f:
+        assert f.read() == "WAITING f4AbCdEfGhJk\n"
+
+
+@pytest.mark.parametrize(
+    "walltime, expected",
+    [
+        ("02:00:00", "7200s"),
+        ("00:30:00", "1800s"),
+        ("6:00:00", "21600s"),
+        ("1-00:00:00", "86400s"),
+        ("45:30", "2730s"),
+        ("30", "1800s"),
+    ],
+)
+def test_flux_duration(walltime, expected):
+    assert flux_duration(walltime) == expected
+
+
+def test_flux_duration_rejects_bad_walltime():
+    with pytest.raises(ValueError):
+        flux_duration("1:2:3:4")
+
+
+def test_flux_header():
+    context = dict(HEADER_CONTEXT, scheduler="flux", machine="tuo")
+    context.update(account="e3smtest", partition="pdebug", walltime="00:30:00")
+    assert _render("inclusions/batch_header.bash", **context) == (
+        "# Running on tuo\n"
+        "\n"
+        "#flux: --job-name=my_task\n"
+        "#flux: --bank=e3smtest\n"
+        "#flux: --nodes=1\n"
+        "#flux: --output=/script/dir/my_task.o{{id}}\n"
+        "#flux: --exclusive\n"
+        "#flux: --time-limit=1800s\n"
+        "#flux: --queue=pdebug\n"
+    )
+
+
+def test_flux_header_without_queue():
+    context = dict(HEADER_CONTEXT, scheduler="flux", partition="")
+    assert "--queue" not in _render("inclusions/batch_header.bash", **context)
+
+
+def test_boilerplate_flux_job_id():
+    context = {
+        "debug": False,
+        "scriptDir": "/script/dir",
+        "prefix": "my_task",
+        "scheduler": "flux",
+    }
+    rendered = _render("inclusions/boilerplate.bash", **context)
+    assert "\nid=${FLUX_ENCLOSING_ID}\n" in rendered
+
+
+class FakeMachineInfo(object):
+    """The parts of mache's MachineInfo that _set_scheduler reads."""
+
+    def __init__(self, parallel):
+        self.config = configparser.ConfigParser()
+        self.config.add_section("parallel")
+        for key, value in parallel.items():
+            self.config.set("parallel", key, value)
+
+
+def _scheduler_config(**default):
+    values = {
+        "scheduler": "",
+        "partition": "",
+        "mail_type": "",
+        "mail_user": "",
+        "reservation": "",
+        "constraint": "",
+    }
+    values.update(default)
+    return {"default": values}
+
+
+def test_set_scheduler_infers_flux_and_queue():
+    machine_info = FakeMachineInfo({"system": "flux", "queues": "pbatch, pdebug"})
+    config = _scheduler_config()
+    _set_scheduler(machine_info, config)
+    assert config["default"]["scheduler"] == "flux"
+    assert config["default"]["partition"] == "pbatch"
+
+
+def test_set_scheduler_keeps_requested_queue():
+    machine_info = FakeMachineInfo({"system": "flux", "queues": "pbatch, pdebug"})
+    config = _scheduler_config(partition="pdebug")
+    _set_scheduler(machine_info, config)
+    assert config["default"]["partition"] == "pdebug"
+
+
+@pytest.mark.parametrize("system", ["slurm", "pbs", "single_node"])
+def test_set_scheduler_uses_slurm_otherwise(system):
+    # zppy does not support PBS, so those machines keep using Slurm as they
+    # did before the scheduler parameter existed
+    machine_info = FakeMachineInfo({"system": system, "partitions": "batch"})
+    config = _scheduler_config(partition="batch")
+    _set_scheduler(machine_info, config)
+    assert config["default"]["scheduler"] == "slurm"
+    assert config["default"]["partition"] == "batch"
+
+
+def test_set_scheduler_without_parallel_section():
+    machine_info = FakeMachineInfo({})
+    machine_info.config.remove_section("parallel")
+    config = _scheduler_config()
+    _set_scheduler(machine_info, config)
+    assert config["default"]["scheduler"] == "slurm"
+
+
+def test_set_scheduler_explicit_value_wins():
+    machine_info = FakeMachineInfo({"system": "flux", "queues": "pbatch"})
+    config = _scheduler_config(scheduler="slurm")
+    _set_scheduler(machine_info, config)
+    assert config["default"]["scheduler"] == "slurm"
+    assert config["default"]["partition"] == ""
+
+
+def test_set_scheduler_warns_about_unsupported_flux_options(caplog):
+    machine_info = FakeMachineInfo({"system": "flux", "queues": "pbatch"})
+    config = _scheduler_config(mail_type="FAIL")
+    _set_scheduler(machine_info, config)
+    assert "mail_type is not supported with the Flux scheduler" in caplog.text

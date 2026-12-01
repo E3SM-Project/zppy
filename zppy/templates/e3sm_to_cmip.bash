@@ -100,7 +100,7 @@ EOF
         fi
         {%- endif %}
         #run_nco ncks --rgr xtr_mth=mss_val --vrt_fl='{{cmip_plevdata}}' ${file} ${file}.plev
-        run_nco ncremap {% if machine == 'dane' %}--mpi_pfx='srun -n {{ nodes }}'{% else %}-p mpi{% endif %} --vrt_ntp=log --vrt_xtr=mss_val{% if prc_typ == 'eamxx' %} --ps_nm=${file}/ps --vrt_in="${vrt_in_file}"{% endif %} --vrt_out='{{cmip_plevdata}}' ${file} ${file}.plev
+        run_nco ncremap {% if machine == 'dane' %}--mpi_pfx='srun -n {{ nodes }}'{% elif scheduler == 'flux' %}--mpi_pfx='flux run -n {{ nodes }}'{% else %}-p mpi{% endif %} --vrt_ntp=log --vrt_xtr=mss_val{% if prc_typ == 'eamxx' %} --ps_nm=${file}/ps --vrt_in="${vrt_in_file}"{% endif %} --vrt_out='{{cmip_plevdata}}' ${file} ${file}.plev
         if [ $? != 0 ]; then
           cd {{ scriptDir }}
           echo 'ERROR (1)' > {{ prefix }}.status
@@ -114,7 +114,7 @@ EOF
   {% endif -%}
 
   #call e3sm_to_cmip
-  srun -N 1 e3sm_to_cmip \
+  {% if scheduler == 'flux' %}flux run -N 1{% else %}srun -N 1{% endif %} e3sm_to_cmip \
   --output-path \
   ${dest_cmip}/${tmp_dir} \
   --var-list \

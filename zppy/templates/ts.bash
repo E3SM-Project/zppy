@@ -160,6 +160,8 @@ do
     run_nco ncremap \
       {%- if machine == 'dane' %}
       --mpi_pfx='srun -n {{ nodes }}' \
+      {%- elif scheduler == 'flux' %}
+      --mpi_pfx='flux run -n {{ nodes }}' \
       {%- else %}
       -p mpi \
       {%- endif %}

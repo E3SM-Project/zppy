@@ -13,7 +13,7 @@ import jinja2
 from configobj import ConfigObj
 
 from zppy.logger import _setup_custom_logger
-from zppy.scheduler import get_scheduler
+from zppy.scheduler import flux_duration, get_scheduler
 
 logger = _setup_custom_logger(__name__)
 
@@ -86,6 +86,7 @@ def initialize_template(config: ConfigObj, template_name: str) -> Tuple[Any, Any
         searchpath=config["default"]["templateDir"]
     )
     template_env = jinja2.Environment(loader=template_loader)
+    template_env.filters["flux_duration"] = flux_duration
     template = template_env.get_template(template_name)
     return template, template_env
 

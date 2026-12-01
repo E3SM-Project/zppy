@@ -27,7 +27,7 @@ run_nco ncclimo \
 {% if climo_jobs > 0 -%}
 --jobs={{ climo_jobs }} \
 {%- else -%}
---jobs=${SLURM_NNODES} \
+--jobs={% if scheduler == 'flux' %}$(flux getattr size){% else %}${SLURM_NNODES}{% endif %} \
 {%- endif %}
 --thr=1 \
 {%- if exclude %}
@@ -100,7 +100,7 @@ cat input.txt | run_nco ncclimo \
 {%- if prc_typ == 'eamxx' %}
 --fml_nm={{ fml_nm }} \
 {%- endif %}
---jobs=${SLURM_NNODES} \
+--jobs={% if scheduler == 'flux' %}$(flux getattr size){% else %}${SLURM_NNODES}{% endif %} \
 --thr=1 \
 {%- if exclude %}
 -n '-x' \

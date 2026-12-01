@@ -147,6 +147,8 @@ mapMpiTasks = {{ mapMpiTasks }}
 mapParallelExec = srun
 {% elif machine in ['compy'] %}
 mapParallelExec = srun --mpi=pmi2
+{% elif scheduler == 'flux' %}
+mapParallelExec = flux run
 {% endif %}
 
 # "None" if ncremap should perform remapping without a command, or "srun"
@@ -157,6 +159,8 @@ ncremapParallelExec = None
 ncremapParallelExec = srun -n 1
 {% elif machine in ['compy'] %}
 ncremapParallelExec = srun --mpi=pmi2 -n 1
+{% elif scheduler == 'flux' %}
+ncremapParallelExec = flux run -n 1
 {% endif %}
 
 
@@ -175,6 +179,8 @@ baseDirectory = /compyfs/diagnostics
 baseDirectory = /global/cfs/cdirs/e3sm/diagnostics
 {% elif machine in ['anvil', 'chrysalis'] %}
 baseDirectory = /lcrc/group/acme/diagnostics
+{% elif scheduler == 'flux' %}
+baseDirectory = {{ diagnostics_base_path }}
 {% endif %}
 
 [input]

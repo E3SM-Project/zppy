@@ -270,6 +270,7 @@ def _determine_parameters(machine_info: MachineInfo, config: ConfigObj) -> Confi
     # Determine partition
     if ("partition" not in config["default"]) or (config["default"]["partition"] == ""):
         config["default"]["partition"] = default_partition
+    _set_scheduler(machine_info, config)
     if ("constraint" not in config["default"]) or (
         config["default"]["constraint"] == ""
     ):
@@ -289,6 +290,34 @@ def _determine_parameters(machine_info: MachineInfo, config: ConfigObj) -> Confi
         ] = f"source {unified_base}/load_latest_e3sm_unified_{machine}.sh"
     _set_default_www(machine_info, config)
     return config
+
+
+def _set_scheduler(machine_info: MachineInfo, config: ConfigObj) -> None:
+    """
+    Choose the batch scheduler, and the scheduler-specific defaults.
+
+    An empty ``scheduler`` means the one mache lists for the machine. Only
+    Flux is taken from mache: zppy does not support PBS, so machines mache
+    lists with it keep using Slurm, as they did before ``scheduler`` existed.
+    """
+    system = machine_info.config.get("parallel", "system", fallback="slurm")
+    if config["default"].get("scheduler", "") == "":
+        config["default"]["scheduler"] = "flux" if system == "flux" else "slurm"
+    if config["default"]["scheduler"] != "flux":
+        return
+
+    # Flux schedules by queue, which zppy takes from `partition`. mache lists
+    # Flux queues under `queues` rather than `partitions`, so default to the
+    # first of those.
+    if not config["default"]["partition"]:
+        queues = machine_info.config.get("parallel", "queues", fallback="")
+        config["default"]["partition"] = queues.split(",")[0].strip()
+    for parameter in ("mail_type", "mail_user", "reservation", "constraint"):
+        if config["default"].get(parameter):
+            logger.warning(
+                f"{parameter} is not supported with the Flux scheduler and "
+                f"will be ignored."
+            )
 
 
 def _set_default_www(machine_info: MachineInfo, config: ConfigObj) -> None:

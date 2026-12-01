@@ -531,12 +531,16 @@ cat > e3sm_diags.cfg << EOF
 EOF
 {% if machine == 'dane' %}
 command="srun --ntasks=1 --cpus-per-task={{ cpus_per_task }} --cpu-bind=cores python -u e3sm.py -d e3sm_diags.cfg"
+{% elif scheduler == 'flux' %}
+command="flux run -n 1 -c {{ cpus_per_task }} python -u e3sm.py -d e3sm_diags.cfg"
 {% else %}
 command="srun -n 1 python -u e3sm.py -d e3sm_diags.cfg"
 {% endif %}
 {% else %}
 {% if machine == 'dane' %}
 command="srun --ntasks=1 --cpus-per-task={{ cpus_per_task }} --cpu-bind=cores python -u e3sm.py"
+{% elif scheduler == 'flux' %}
+command="flux run -n 1 -c {{ cpus_per_task }} python -u e3sm.py"
 {% else %}
 command="srun -n 1 python -u e3sm.py"
 {% endif %}

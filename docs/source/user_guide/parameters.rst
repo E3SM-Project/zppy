@@ -149,10 +149,16 @@ There are 11 machine-specific parameters:
      - If you have access to a node reservation, specify it here.
    * - ``scheduler``
      - No
-     - ``"slurm"``
-     - The batch scheduler jobs are submitted to. Only ``"slurm"`` is
-       supported so far. Set it in ``[default]``, since every job of a run,
-       including bundles, uses the same scheduler.
+     - ``""``
+     - The batch scheduler jobs are submitted to: ``"slurm"`` or ``"flux"``.
+       Leave it as ``""`` to use the scheduler ``mache`` lists for the machine
+       (machines it lists with any other scheduler use ``"slurm"``). Set it in
+       ``[default]``, since every job of a run, including bundles, uses the
+       same scheduler. With ``"flux"``, ``account`` is the bank (always set in
+       the job script, so the user's default bank is never charged),
+       ``partition`` is the queue (by default the first one ``mache`` lists),
+       and ``mail_type``, ``mail_user``, ``reservation`` and ``constraint``
+       are ignored.
    * - ``walltime``
      - No
      - ``"02:00:00"``

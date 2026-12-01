@@ -89,7 +89,7 @@ EOF
 echo ${workdir}
 echo {{ scriptDir }}
 
-srun -N 1 ilamb-run --config ilamb.cfg --model_root $model_root  --regions global --model_year ${Y1} 2000
+{% if scheduler == 'flux' %}flux run -N 1{% else %}srun -N 1{% endif %} ilamb-run --config ilamb.cfg --model_root $model_root  --regions global --model_year ${Y1} 2000
 
 if [ $? != 0 ]; then
   cd {{ scriptDir }}
