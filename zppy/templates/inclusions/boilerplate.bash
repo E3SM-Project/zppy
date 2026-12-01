@@ -9,6 +9,12 @@ cd {{ scriptDir }}
 
 # Get jobid
 id={{ {"slurm": "${SLURM_JOBID}", "flux": "${FLUX_ENCLOSING_ID}"}[scheduler or "slurm"] }}
+{%- if scheduler == "flux" %}
+
+# Flux leaves a batch job's stdin unreadable, while Slurm makes it /dev/null.
+# Tools that read stdin when it is not a terminal, such as ncclimo, then fail.
+exec < /dev/null
+{%- endif %}
 
 # Update status file
 STARTTIME=$(date +%s)

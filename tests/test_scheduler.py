@@ -449,3 +449,17 @@ def test_set_scheduler_warns_about_unsupported_flux_options(caplog):
     config = _scheduler_config(mail_type="FAIL")
     _set_scheduler(machine_info, config)
     assert "mail_type is not supported with the Flux scheduler" in caplog.text
+
+
+@pytest.mark.parametrize("scheduler, expected", [("flux", True), ("slurm", False)])
+def test_boilerplate_stdin_is_dev_null_only_for_flux(scheduler, expected):
+    # Flux leaves stdin unreadable, and ncclimo reads stdin when it is not a
+    # terminal, so Flux jobs get /dev/null as Slurm jobs already do
+    context = {
+        "debug": False,
+        "scriptDir": "/script/dir",
+        "prefix": "my_task",
+        "scheduler": scheduler,
+    }
+    rendered = _render("inclusions/boilerplate.bash", **context)
+    assert ("\nexec < /dev/null\n" in rendered) is expected
