@@ -43,6 +43,7 @@ class Bundle(object):
         # Populate dictionary
         c = {}
         c["machine"] = config["default"]["machine"]
+        c["scheduler"] = config["default"].get("scheduler", "slurm")
         c["account"] = config["default"]["account"]
         c["constraint"] = self.constraint
         c["debug"] = self.debug

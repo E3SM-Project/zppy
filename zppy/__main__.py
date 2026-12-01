@@ -384,4 +384,5 @@ def _launch_scripts(config: ConfigObj, script_dir, job_ids_file, plugins) -> Non
                 job_ids_file,
                 dependFiles=list(b.dependencies_external),
                 fail_on_dependency_skip=config["default"]["fail_on_dependency_skip"],
+                scheduler=config["default"]["scheduler"],
             )

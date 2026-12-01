@@ -7,12 +7,13 @@ import stat
 import time
 from enum import Enum
 from subprocess import PIPE, Popen
-from typing import Any, Dict, List, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import jinja2
 from configobj import ConfigObj
 
 from zppy.logger import _setup_custom_logger
+from zppy.scheduler import get_scheduler
 
 logger = _setup_custom_logger(__name__)
 
@@ -424,12 +425,20 @@ def submit_script(
     job_ids_file,
     dependFiles: List[str] = [],
     fail_on_dependency_skip: bool = False,
-):
-    # id of submitted job, or -1 if not submitted
-    jobid = None
+    scheduler: str = "slurm",
+) -> Optional[str]:
+    """
+    Submit a job script, after the jobs it depends on.
+
+    Returns the id of the submitted job, or ``None`` if it was not submitted
+    because a dependency failed or is missing. Job ids are strings, since
+    not every scheduler uses integers.
+    """
+    batch_scheduler = get_scheduler(scheduler)
 
     # Handle dependencies
-    dependIds: List[int] = []
+    submit = True
+    dependIds: List[str] = []
     for dependFile in dependFiles:
         if os.path.isfile(dependFile):
             tmp: List[str]
@@ -438,14 +447,14 @@ def submit_script(
             if tmp[0] in ("OK"):
                 pass
             elif tmp[0] in ("WAITING", "RUNNING"):
-                dependIds.append(int(tmp[1]))
+                dependIds.append(tmp[1])
             else:
                 skip_message = f"...skipping because dependency says '{tmp[0]}'"
                 if fail_on_dependency_skip:
                     raise DependencySkipError(skip_message)
                 else:
                     print(skip_message)
-                    jobid = -1
+                    submit = False
                     break
         else:
             skip_message = f"...skipping because of dependency status file missing\n   {dependFile}"
@@ -453,52 +462,46 @@ def submit_script(
                 raise DependencySkipError(skip_message)
             else:
                 print(skip_message)
-                jobid = -1
+                submit = False
                 break
 
-    # If no exception occurred during dependency check, proceed with submission
-    if jobid != -1:
+    if not submit:
+        return None
 
-        # Submit command
-        command: str
-        if len(dependIds) == 0:
-            command = f"sbatch --export={export} {script_file}"
-        else:
-            jobs: str = ""
-            for i in dependIds:
-                jobs += ":{:d}".format(i)
-            # Note that `--dependency` does handle bundles even though it lists individual tasks, not bundles.
-            # Since each task of a bundle lists "RUNNING <Job ID of bundle>", the bundle's job ID will be included.
-            command = (
-                f"sbatch --export={export} --dependency=afterok{jobs} {script_file}"
-            )
+    # Submit command
+    command: str = batch_scheduler.get_submit_command(script_file, export, dependIds)
 
-        # Actual submission
-        p1 = Popen(shlex.split(command), stdout=PIPE, stderr=PIPE)
-        stdout, stderr = p1.communicate()
-        status = p1.returncode
-        out = stdout.decode().strip()
-        print(f"...{out}")
-        if status != 0 or not out.startswith("Submitted batch job"):
-            error_str = f"Problem submitting script {script_file}"
-            logger.critical(error_str)
-            logger.critical(command)
-            logger.critical(stderr)
-            raise RuntimeError(error_str)
-        jobid = int(out.split()[-1])
-        with open(job_ids_file, "a") as j:
-            # To include the scriptFile, use this line:
-            # j.write(f"{scriptFile}: {jobid}\n")
-            # To cancel all jobs associated with this zppy run, use `xargs scancel < jobids.txt`.
-            j.write(f"{jobid}\n")
+    # Actual submission
+    p1 = Popen(shlex.split(command), stdout=PIPE, stderr=PIPE)
+    stdout, stderr = p1.communicate()
+    status = p1.returncode
+    out = stdout.decode().strip()
+    print(f"...{out}")
+    jobid: Optional[str] = None
+    if status == 0:
+        try:
+            jobid = batch_scheduler.parse_job_id(out)
+        except ValueError:
+            jobid = None
+    if jobid is None:
+        error_str = f"Problem submitting script {script_file}"
+        logger.critical(error_str)
+        logger.critical(command)
+        logger.critical(stderr)
+        raise RuntimeError(error_str)
+    with open(job_ids_file, "a") as j:
+        # To include the scriptFile, use this line:
+        # j.write(f"{scriptFile}: {jobid}\n")
+        # To cancel all jobs associated with this zppy run with Slurm, use
+        # `xargs scancel < jobids.txt`.
+        j.write(f"{jobid}\n")
 
-        # Small pause to avoid overloading queueing system
-        time.sleep(0.2)
+    # Small pause to avoid overloading queueing system
+    time.sleep(0.2)
 
-    # Create status file if job has been submitted
-    if jobid != -1:
-        with open(status_file, "w") as f:
-            f.write(f"WAITING {jobid:d}\n")
+    # Create status file since the job has been submitted
+    with open(status_file, "w") as f:
+        f.write(f"WAITING {jobid}\n")
 
     return jobid
 
