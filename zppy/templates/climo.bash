@@ -17,7 +17,7 @@ cd ${workdir}
 
 {% if frequency == 'monthly' %}
 # --- Monthly climatologies ---
-run_nco ncclimo \
+run_nco ncclimo{% if scheduler == 'flux' %} --no_stdin{% endif %} \
 {% if prc_typ == 'eamxx' -%}
 --case={{ case }}.{{ input_files }}.0001-01-01-00000.nc \
 --fml_nm={{ fml_nm }} \

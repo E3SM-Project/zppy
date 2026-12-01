@@ -100,7 +100,7 @@ EOF
         fi
         {%- endif %}
         #run_nco ncks --rgr xtr_mth=mss_val --vrt_fl='{{cmip_plevdata}}' ${file} ${file}.plev
-        run_nco ncremap {% if machine == 'dane' %}--mpi_pfx='srun -n {{ nodes }}'{% elif scheduler == 'flux' %}--mpi_pfx='flux run -n {{ nodes }}'{% else %}-p mpi{% endif %} --vrt_ntp=log --vrt_xtr=mss_val{% if prc_typ == 'eamxx' %} --ps_nm=${file}/ps --vrt_in="${vrt_in_file}"{% endif %} --vrt_out='{{cmip_plevdata}}' ${file} ${file}.plev
+        run_nco ncremap {% if scheduler == 'flux' %}--no_stdin {% endif %}{% if machine == 'dane' %}--mpi_pfx='srun -n {{ nodes }}'{% elif scheduler == 'flux' %}--mpi_pfx='flux run -n {{ nodes }}'{% else %}-p mpi{% endif %} --vrt_ntp=log --vrt_xtr=mss_val{% if prc_typ == 'eamxx' %} --ps_nm=${file}/ps --vrt_in="${vrt_in_file}"{% endif %} --vrt_out='{{cmip_plevdata}}' ${file} ${file}.plev
         if [ $? != 0 ]; then
           cd {{ scriptDir }}
           echo 'ERROR (1)' > {{ prefix }}.status

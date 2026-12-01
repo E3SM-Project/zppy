@@ -463,3 +463,19 @@ def test_boilerplate_stdin_is_dev_null_only_for_flux(scheduler, expected):
     }
     rendered = _render("inclusions/boilerplate.bash", **context)
     assert ("\nexec < /dev/null\n" in rendered) is expected
+
+
+def test_flux_nco_calls_do_not_wait_on_stdin():
+    # ncclimo and ncremap only recognize Slurm and PBS batch jobs. Under Flux
+    # they wait for an input file list on any stdin that is not a terminal,
+    # so every call that does not pipe its file list in needs --no_stdin.
+    for name in sorted(os.listdir(TEMPLATE_DIR)):
+        if not name.endswith(".bash"):
+            continue
+        with open(os.path.join(TEMPLATE_DIR, name)) as f:
+            for number, line in enumerate(f, start=1):
+                if "run_nco ncclimo" not in line and "run_nco ncremap" not in line:
+                    continue
+                if line.lstrip().startswith("#") or "| run_nco" in line:
+                    continue
+                assert "--no_stdin" in line, f"{name}:{number}: {line.strip()}"

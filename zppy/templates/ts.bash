@@ -157,7 +157,7 @@ do
   do
     if [ ! -f "${file}" ]; then continue; fi
     out_file=output_plev/$(basename "${file}")
-    run_nco ncremap \
+    run_nco ncremap{% if scheduler == 'flux' %} --no_stdin{% endif %} \
       {%- if machine == 'dane' %}
       --mpi_pfx='srun -n {{ nodes }}' \
       {%- elif scheduler == 'flux' %}

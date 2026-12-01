@@ -12,7 +12,10 @@ id={{ {"slurm": "${SLURM_JOBID}", "flux": "${FLUX_ENCLOSING_ID}"}[scheduler or "
 {%- if scheduler == "flux" %}
 
 # Flux leaves a batch job's stdin unreadable, while Slurm makes it /dev/null.
-# Tools that read stdin when it is not a terminal, such as ncclimo, then fail.
+# Give tools that read stdin the same empty input they get under Slurm.
+# (ncclimo and ncremap also need --no_stdin: they only recognize Slurm and
+# PBS batch jobs, and elsewhere wait for a file list on any stdin that is not
+# a terminal.)
 exec < /dev/null
 {%- endif %}
 
