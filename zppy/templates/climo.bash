@@ -24,10 +24,10 @@ run_nco ncclimo{% if scheduler == 'flux' %} --no_stdin{% endif %} \
 {%- else -%}
 --case={{ case }} \
 {%- endif %}
-{% if climo_jobs > 0 -%}
+{%- if climo_jobs > 0 %}
 --jobs={{ climo_jobs }} \
-{%- else -%}
---jobs={% if scheduler == 'flux' %}$(flux getattr size){% else %}${SLURM_NNODES}{% endif %} \
+{%- elif scheduler != 'flux' %}
+--jobs=${SLURM_NNODES} \
 {%- endif %}
 --thr=1 \
 {%- if exclude %}
@@ -37,7 +37,7 @@ run_nco ncclimo{% if scheduler == 'flux' %} --no_stdin{% endif %} \
 --vars={{ vars }} \
 {%- endif %}
 {%- if parallel != '' %}
---parallel={{ parallel }} \
+--parallel={{ 'bck' if (scheduler == 'flux' and parallel == 'mpi') else parallel }} \
 {%- endif %}
 --yr_srt={{ yr_start }} \
 --yr_end={{ yr_end }} \
@@ -100,7 +100,9 @@ cat input.txt | run_nco ncclimo \
 {%- if prc_typ == 'eamxx' %}
 --fml_nm={{ fml_nm }} \
 {%- endif %}
---jobs={% if scheduler == 'flux' %}$(flux getattr size){% else %}${SLURM_NNODES}{% endif %} \
+{%- if scheduler != 'flux' %}
+--jobs=${SLURM_NNODES} \
+{%- endif %}
 --thr=1 \
 {%- if exclude %}
 -n '-x' \
@@ -109,7 +111,7 @@ cat input.txt | run_nco ncclimo \
 --vars={{ vars }} \
 {%- endif %}
 {%- if parallel != '' %}
---parallel={{ parallel }} \
+--parallel={{ 'bck' if (scheduler == 'flux' and parallel == 'mpi') else parallel }} \
 {%- endif %}
 --yr_srt={{ yr_start }} \
 --yr_end={{ yr_end }} \

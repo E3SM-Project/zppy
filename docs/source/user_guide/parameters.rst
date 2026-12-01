@@ -158,7 +158,10 @@ There are 11 machine-specific parameters:
        the job script, so the user's default bank is never charged),
        ``partition`` is the queue (by default the first one ``mache`` lists),
        and ``mail_type``, ``mail_user``, ``reservation`` and ``constraint``
-       are ignored.
+       are ignored. ``ncclimo`` can only distribute work over nodes with Slurm
+       or PBS, so with ``"flux"`` the ``climo`` task runs it in background
+       mode (``parallel = "mpi"`` becomes ``"bck"``) on one node; set the
+       ``climo`` task's ``nodes = 1``.
    * - ``walltime``
      - No
      - ``"02:00:00"``
