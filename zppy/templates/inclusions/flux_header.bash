@@ -9,4 +9,4 @@
 {%- if partition %}
 #flux: --queue={{ partition }}
 {%- endif %}
-
+{# keeps a blank line after the header #}{{ '' }}
