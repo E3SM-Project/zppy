@@ -17,6 +17,7 @@ from zppy.bundle import Bundle, predefined_bundles
 from zppy.climo import climo
 from zppy.e3sm_diags import e3sm_diags
 from zppy.e3sm_to_cmip import e3sm_to_cmip
+from zppy.ensemble import expand_ensemble
 from zppy.global_time_series import global_time_series
 from zppy.ilamb import ilamb
 from zppy.livvkit import livvkit
@@ -69,6 +70,16 @@ def main():
     user_config: ConfigObj = ConfigObj(args.config, configspec=default_config)
     user_config, plugins = _handle_plugins(user_config, default_config, args)
     config: ConfigObj = _handle_campaigns(user_config, default_config, defaults_dir)
+    # One run per ensemble init/member; a single run when no ensemble is set.
+    # Placeholders are replaced before validation, so typed parameters such as
+    # `start_month = {init_month}` validate against their resolved values.
+    for labels, run_config in expand_ensemble(config):
+        if labels:
+            logger.info(f"Ensemble run: {labels}")
+        _run(run_config, labels, template_dir, args, plugins)
+
+
+def _run(config: ConfigObj, labels, template_dir: str, args, plugins) -> None:
     # Validate
     _validate_config(config)
     # Add templateDir to config
@@ -80,6 +91,10 @@ def main():
     # Build provenance metadata (case_name, machine, hpc_username,
     # diagnostics_url) from env_case.xml + mache web_portal config.
     provenance_extras = build_provenance_extras(config["default"], machine_info)
+    # The provenance cfg is the user's (unexpanded) cfg, so record which
+    # ensemble run this is alongside it.
+    for key, value in labels.items():
+        provenance_extras[f"ensemble_{key}"] = value
     # Get timestamp for provenance
     # Provenance cfg/settings will be placed in both `output` and `www`
     ts_utc = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
