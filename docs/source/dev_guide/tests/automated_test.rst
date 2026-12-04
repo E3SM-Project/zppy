@@ -37,7 +37,8 @@ start the run from only needs Python and ``mache``.
     out into a detached worktree, builds or selects its environment, applies any
     requested dependency pins, and runs the unit tests that gate the run
     (``zppy``, ``zppy-interfaces``, and the tests covering the image checker
-    itself). Records which baseline the run compares against, and writes one
+    itself), recording each repository's tests and result for the report.
+    Records which baseline the run compares against, and writes one
     ``env_description.txt`` per task and a ``manifest.json`` for the run.
 
 ``generate``
@@ -45,6 +46,12 @@ start the run from only needs Python and ``mache``.
 
 ``submit``
     Submits every selected cfg with ``zppy -c`` and waits for the queue to drain.
+    A job of this run that SLURM reports as ``DependencyNeverSatisfied`` --
+    typically downstream of a failed job, such as ``pcmdi_diags`` after an
+    ``e3sm_to_cmip`` failure -- is cancelled by job ID as soon as it is seen.
+    Other jobs, including other users' and earlier runs', are left alone. The
+    run does **not** stop there: it records the cancellation and carries on, so
+    ``validate`` still reports on whatever finished, and the run then fails.
 
 ``bundles``
     Resubmits the bundles cfgs, which need a second pass, and waits again.
@@ -197,11 +204,17 @@ Copy and edit the INI template, then run from the ``zppy`` repository:
     cp tests/cfg_suite/cfg-suite.example.cfg ~/.zppy-cfg-suite.cfg
     $EDITOR ~/.zppy-cfg-suite.cfg
     screen  # So the run survives a dropped connection.
-    ulimit -s unlimited  # Required for MPAS-Analysis to work inside `screen`.
 
     python -m tests.cfg_suite.automation --config ~/.zppy-cfg-suite.cfg \
         2>&1 | tee cfg_suite.log
     # Ctrl-A D to detach from screen.
+
+MPAS-Analysis needs an unlimited stack size, and ``screen`` can start with a
+lower one. The run raises its own soft limit to unlimited at startup, which its
+commands and the SLURM jobs it submits inherit. If the hard limit does not
+allow that, a run that submits jobs stops with a message asking you to run
+``ulimit -s unlimited`` first (or ask a system administrator to raise the hard
+limit); one that starts at ``validate`` or later only warns.
 
 Which cfgs run
 --------------
@@ -351,7 +364,8 @@ input tasks are enabled automatically and logged (for example, selecting
 ``pcmdi_diags`` also enables ``ts`` and ``e3sm_to_cmip``). Only repositories,
 task-specific unit tests, and status files for the selected tasks and their
 dependencies are included; the broad integration suite runs when all tasks are
-selected. The ``By package`` table includes non-plot tasks
+selected. ``test_bundles.py`` checks ``weekly_bundles`` output, so it runs only
+when a bundles cfg is selected; otherwise the report lists it as skipped. The ``By package`` table includes non-plot tasks
 such as ``climo`` and ``e3sm_to_cmip``; their image columns are ``n/a`` and
 their result comes from the SLURM status files.
 
@@ -416,10 +430,21 @@ Both reports land in the run directory under the shared root:
 
 The Markdown report opens with the overall status and the baseline selected for
 each cfg/task, including its production date and repository commits. It then
-covers what was tested (each repository's commit and environment), the job
-status-file sweep, the integration test results, and the image checker's
-severity breakdown. Paste it into the `weekly testing log
-<https://github.com/E3SM-Project/zppy/discussions/845>`_.
+covers what was tested (each repository's commit and environment), the unit
+tests that gated the run, the job status-file sweep, the integration test
+results, and the image checker: its job, links to its ``.o``/``.e`` output, the
+severity breakdown, the complete ``test_images_summary.md`` table, and that
+table again with only the checks needing attention, grouped by task. Paste it
+into the `weekly testing log
+<https://github.com/E3SM-Project/zppy/discussions/845>`_. Its closing
+``Next steps`` gives the ``promote`` command for this run.
+
+The grouped table can also be produced from any summary file:
+
+.. code-block:: bash
+
+    python -m tests.integration.image_summary_report \
+        runs/<tag>/test_images_summary_<tag>.md e3sm_diags mpas_analysis
 
 The severity table separates images that need review from ones that do not.
 ``IDENTICAL`` and ``NEGLIGIBLE`` do not fail the test; ``MINOR`` through
@@ -474,7 +499,10 @@ own**; promotion is always a separate, explicit command.
 If a run does not pass
 ----------------------
 
-The report names what failed. To dig further:
+The report names what failed. If jobs were cancelled for an unsatisfiable
+dependency, a ``SLURM jobs cancelled`` section near the top lists them; the
+root cause is in the output of the upstream job that failed, not in the
+cancelled one. To dig further:
 
 .. code-block:: bash
 
@@ -607,6 +635,15 @@ default and clears its overrides. No files are copied into a baseline.
 
 A newly added cfg/task pair with no baseline is recorded as ``not compared``;
 it does not produce an image-comparison result until a baseline is available.
+The same applies when the baseline run included the cfg but not the task --
+for instance one promoted from a ``--task`` subset, or a task added to the cfg
+since -- and the report gives that reason. If the image checker itself finds
+no image list, or a list with no entries for a task, it reports that check as
+``NO BASELINE`` in ``test_images_summary.md`` instead of failing, and the
+other checks still run. Set ``ZPPY_REQUIRE_BASELINES=1`` when running
+``test_images.py`` to make a missing baseline a failure. A check that raises
+is recorded and fails the image check only after every other check has
+finished; its log is under ``images_logs/`` with the others.
 After reviewing the run, its first expected results can be promoted normally.
 The manual-test guide documents how to generate the machine-specific cfg output
 for the new template before running it.

@@ -648,7 +648,7 @@ def _baseline_label(value: object) -> str:
     """Compactly identify a check's baseline and the commits it contains."""
     entry = value if isinstance(value, dict) else {}
     if entry.get("state") == "not-compared":
-        return "new cfg: no baseline"
+        return f"{entry.get('reason') or 'new cfg'}: no baseline"
     tag = str(entry.get("tag") or "")
     if not tag:
         return ""

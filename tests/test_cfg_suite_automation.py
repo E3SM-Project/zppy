@@ -19,6 +19,18 @@ from tests.cfg_suite.params import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _unlimited_stack(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep main() from changing the test process's own stack limit."""
+    import resource
+
+    monkeypatch.setattr(
+        automation.resource,
+        "getrlimit",
+        lambda kind: (resource.RLIM_INFINITY, resource.RLIM_INFINITY),
+    )
+
+
 def _make_run(
     tmp_path: Path,
     argv: Sequence[str] = (),
@@ -75,6 +87,22 @@ def test_broad_integration_tests_run_only_for_full_task_selection() -> None:
     assert automation.integration_test_files_for_tasks(["e3sm_to_cmip"]) == ()
     assert (
         automation.integration_test_files_for_tasks(automation.TASK_NAMES)
+        == INTEGRATION_TEST_FILES
+    )
+
+
+def test_bundles_integration_test_runs_only_with_a_bundles_cfg() -> None:
+    # test_bundles.py reads weekly_bundles output; without that cfg it can only
+    # fail.
+    without_bundles = automation.integration_test_files_for_tasks(
+        automation.TASK_NAMES, ["weekly_comprehensive_v3"]
+    )
+    assert "tests/integration/test_bundles.py" not in without_bundles
+    assert len(without_bundles) == len(INTEGRATION_TEST_FILES) - 1
+    assert (
+        automation.integration_test_files_for_tasks(
+            automation.TASK_NAMES, ["weekly_comprehensive_v3", "weekly_bundles"]
+        )
         == INTEGRATION_TEST_FILES
     )
 
@@ -179,6 +207,40 @@ def test_missing_cfg_baselines_are_recorded_as_not_compared(tmp_path) -> None:
         "repos": {},
     }
     assert automation._mapping(run.status.get("baseline"))["tag"] == "previous"
+
+
+def test_baseline_tasks_missing_from_the_baseline_run_are_not_compared(
+    tmp_path,
+) -> None:
+    # A baseline that ran the cfg but not the task -- a --task subset, or a task
+    # added since -- has no images for it to compare against.
+    cfg = "weekly_comprehensive_v3"
+    run = _make_run(
+        tmp_path, ["--cfg", cfg, "--task", "e3sm_diags", "--task", "livvkit"]
+    )
+    baseline_root = tmp_path / "shared"
+    previous_run = baseline_root / "runs" / "previous"
+    previous_run.mkdir(parents=True)
+    with open(previous_run / "manifest.json", "w") as stream:
+        json.dump(
+            {
+                "tag": "previous",
+                "cfgs": [cfg],
+                "tasks": ["climo", "ts", "tc_analysis", "e3sm_diags"],
+            },
+            stream,
+        )
+    (baseline_root / "baselines").mkdir()
+    (baseline_root / "baselines" / "latest-main").symlink_to("../runs/previous")
+
+    automation._record_baseline(run)
+
+    entries = automation._mapping(run.status.get("baseline_by_cfg_task"))
+    compared = automation._mapping(entries.get(f"{cfg}:e3sm_diags"))
+    not_compared = automation._mapping(entries.get(f"{cfg}:livvkit"))
+    assert compared["tag"] == "previous"
+    assert not_compared["state"] == "not-compared"
+    assert not_compared["reason"] == "task not in baseline"
 
 
 def test_repo_path_uses_the_real_directory_names() -> None:
@@ -310,20 +372,48 @@ def test_perlmutter_cfgs_are_suffixed_pm_cpu() -> None:
     assert resolve_machine("chrysalis").cfg_suffix == "chrysalis"
 
 
-@pytest.mark.parametrize(
-    "outcome, stage",
-    [
-        ("dependency_never_satisfied", "dependency_never_satisfied"),
-        ("timed_out", "timed_out"),
-    ],
-)
-def test_wait_maps_outcomes_to_terminal_stages(
-    tmp_path, monkeypatch: pytest.MonkeyPatch, outcome: str, stage: str
+def test_wait_maps_a_timeout_to_a_terminal_stage(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(automation, "wait_for_user_jobs", lambda *a, **k: outcome)
+    monkeypatch.setattr(automation, "wait_for_user_jobs", lambda *a, **k: "timed_out")
     with pytest.raises(automation.StageError) as error:
         automation._wait(_make_run(tmp_path), 10)
-    assert error.value.stage == stage
+    assert error.value.stage == "timed_out"
+
+
+def test_wait_records_dependency_cancellations_and_continues(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Whatever did finish is still worth validating, so a cancellation is
+    # recorded for validation and the report instead of ending the run.
+    def wait_for_jobs(*args, cancelled=None, **kwargs) -> str:
+        cancelled.update({"222", "111"})
+        return "dependency_never_satisfied"
+
+    monkeypatch.setattr(automation, "wait_for_user_jobs", wait_for_jobs)
+    run = _make_run(tmp_path, status={"stage": "submit"})
+    automation._wait(run, 10, ["weekly_comprehensive_v3"])
+
+    assert run.status["cancelled_jobs"] == [
+        {
+            "stage": "submit",
+            "cfgs": ["weekly_comprehensive_v3"],
+            "job_ids": ["111", "222"],
+        }
+    ]
+    saved = json.loads((Path(run.layout.root) / "status.json").read_text())
+    assert saved["cancelled_jobs"] == run.status["cancelled_jobs"]
+
+
+def test_a_fresh_submit_clears_earlier_cancellations(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = _make_run(
+        tmp_path, status={"cancelled_jobs": [{"stage": "submit", "job_ids": ["1"]}]}
+    )
+    monkeypatch.setattr(automation, "_submit_cfgs", lambda *a, **k: None)
+    automation._stage_submit(run)
+    assert run.status["cancelled_jobs"] == []
 
 
 def test_wait_returns_quietly_when_the_queue_drains(
@@ -719,6 +809,30 @@ def test_cli_runs_prepare_and_leaves_a_report(tmp_path, fake_prepare) -> None:
     manifest = json.loads((run_dir / "manifest.json").read_text())
     assert manifest["username"] == "me"
     assert manifest["created_at"] == status["created_at"]
+
+
+def test_prepare_records_unit_test_results_for_the_report(
+    tmp_path, fake_prepare
+) -> None:
+    assert _cli(tmp_path, "--stop-after", "prepare") == 0
+
+    run_dir = tmp_path / "shared" / "runs" / "tag"
+    status = json.loads((run_dir / "status.json").read_text())
+    by_repo = {entry["repo"]: entry for entry in status["unit_tests"]}
+    assert status["unit_tests_skipped"] is False
+    assert by_repo["zppy"]["passed"] is True
+    assert "tests/images/test_image_summary_report.py" in by_repo["zppy"]["targets"]
+    assert "## Unit tests" in (run_dir / "cfg-suite-report.md").read_text()
+
+
+def test_skipped_unit_tests_are_recorded(tmp_path, fake_prepare) -> None:
+    assert _cli(tmp_path, "--stop-after", "prepare", "--skip-unit-tests") == 0
+
+    status = json.loads(
+        (tmp_path / "shared" / "runs" / "tag" / "status.json").read_text()
+    )
+    assert status["unit_tests"] == []
+    assert status["unit_tests_skipped"] is True
 
 
 def test_configuration_file_values_and_cli_overrides_are_recorded(
@@ -1148,3 +1262,137 @@ def test_submitting_clears_stale_status_files_first(
     automation._stage_submit(run)
 
     assert not os.path.exists(stale)
+
+
+def test_validation_fails_after_dependency_cancellations_but_still_validates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Every check still runs, so the report covers what did finish; only then
+    # does the cancellation fail the run.
+    from tests.cfg_suite import provenance as provenance_module
+    from tests.cfg_suite import validate as validate_module
+
+    worktree = tmp_path / "worktree"
+    worktree.mkdir()
+    run = _make_run(
+        tmp_path,
+        argv=["--cfg", "weekly_comprehensive_v3", "--task", "e3sm_to_cmip"],
+        status={
+            "repos": {"zppy": {"worktree": str(worktree)}},
+            "cancelled_jobs": [{"stage": "submit", "job_ids": ["42"]}],
+        },
+    )
+    run.environments["zppy"] = _zppy_env()
+    called: List[str] = []
+
+    def sweep(*args: object, **kwargs: object) -> validate_module.StatusSweep:
+        called.append("sweep")
+        return validate_module.StatusSweep()
+
+    def run_pytest(*args: object, **kwargs: object) -> list:
+        called.append("pytest")
+        return []
+
+    monkeypatch.setattr(validate_module, "sweep_status_files", sweep)
+    monkeypatch.setattr(
+        provenance_module, "distribute_env_descriptions", lambda *a, **k: {}
+    )
+    monkeypatch.setattr(validate_module, "run_pytest_files", run_pytest)
+    monkeypatch.setattr(
+        validate_module,
+        "capture_settings_baselines",
+        lambda *a, **k: called.append("settings"),
+    )
+    monkeypatch.setattr(validate_module, "collect_artifacts", lambda *a, **k: [])
+
+    with pytest.raises(automation.StageError) as error:
+        automation._stage_validate(run)
+
+    assert error.value.stage == "validation_failed"
+    assert "unsatisfiable dependency" in str(error.value)
+    assert called == ["sweep", "pytest", "settings"]
+
+
+def test_stack_limit_is_raised_to_unlimited(monkeypatch: pytest.MonkeyPatch) -> None:
+    import resource
+
+    calls: List[Tuple[int, Tuple[int, int]]] = []
+    monkeypatch.setattr(
+        automation.resource, "getrlimit", lambda kind: (8192, resource.RLIM_INFINITY)
+    )
+    monkeypatch.setattr(
+        automation.resource,
+        "setrlimit",
+        lambda kind, limits: calls.append((kind, limits)),
+    )
+
+    automation.ensure_unlimited_stack()
+
+    assert calls == [
+        (resource.RLIMIT_STACK, (resource.RLIM_INFINITY, resource.RLIM_INFINITY))
+    ]
+
+
+def test_an_unlimited_stack_is_left_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    import resource
+
+    monkeypatch.setattr(
+        automation.resource,
+        "getrlimit",
+        lambda kind: (resource.RLIM_INFINITY, resource.RLIM_INFINITY),
+    )
+
+    def fail(*args: object) -> None:
+        raise AssertionError("setrlimit should not be called")
+
+    monkeypatch.setattr(automation.resource, "setrlimit", fail)
+    automation.ensure_unlimited_stack()
+
+
+def test_a_low_hard_stack_limit_is_explained(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(automation.resource, "getrlimit", lambda kind: (8192, 65536))
+
+    def refuse(kind: int, limits: Tuple[int, int]) -> None:
+        raise ValueError("not allowed to raise maximum limit")
+
+    monkeypatch.setattr(automation.resource, "setrlimit", refuse)
+    with pytest.raises(RuntimeError, match="ulimit -s unlimited"):
+        automation.ensure_unlimited_stack()
+
+
+@pytest.mark.parametrize(
+    "stage_args, exits",
+    [([], True), (["--start-stage", "validate"], False)],
+)
+def test_main_requires_an_unlimited_stack_only_to_submit_jobs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stage_args: List[str],
+    exits: bool,
+) -> None:
+    def refuse() -> None:
+        raise RuntimeError("stack too small")
+
+    monkeypatch.setattr(automation, "ensure_unlimited_stack", refuse)
+    monkeypatch.setattr(automation, "run_cfg_suite", lambda run: 0)
+    run_root = tmp_path / "runs" / "tag"
+    run_root.mkdir(parents=True)
+    (run_root / "status.json").write_text(
+        json.dumps({"created_at": "2026-09-01T00:00:00+00:00"})
+    )
+    argv = [
+        "--machine",
+        "chrysalis",
+        "--shared-root",
+        str(tmp_path),
+        "--username",
+        "me",
+        "--tag",
+        "tag",
+        *stage_args,
+    ]
+    if exits:
+        with pytest.raises(SystemExit):
+            automation.main(argv)
+    else:
+        assert automation.main(argv) == 0

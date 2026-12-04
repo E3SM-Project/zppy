@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass
-from typing import Callable, Dict, List, Sequence, Set
+from typing import Callable, Dict, List, Optional, Sequence, Set
 
 from tests.cfg_suite.commands import CommandError, run_command
 from tests.cfg_suite.environments import ENV_TYPE_UNIFIED, Environment
@@ -192,6 +192,7 @@ def wait_for_user_jobs(
     check_interval: int = 600,
     max_wait: int = 14400,
     sleep: Callable[[float], None] = time.sleep,
+    cancelled: Optional[Set[str]] = None,
 ) -> str:
     """Wait for this run's jobs to leave the queue.
 
@@ -206,6 +207,9 @@ def wait_for_user_jobs(
         ``"drained"`` when the queue empties, ``"dependency_never_satisfied"``
         when any job was cancelled for an unsatisfiable dependency, or
         ``"timed_out"``.
+
+    If ``cancelled`` is given, the IDs of the jobs cancelled for an
+    unsatisfiable dependency are added to it, so a caller can report them.
     """
     elapsed: int = 0
     cancelled_dependency_job: bool = False
@@ -232,6 +236,8 @@ def wait_for_user_jobs(
             )
             for job_id in blocked:
                 cancel_job(job_id)
+                if cancelled is not None:
+                    cancelled.add(job_id)
             cancelled_dependency_job = True
 
         logger.info(

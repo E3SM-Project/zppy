@@ -1,6 +1,6 @@
 """Tests for SLURM submission and monitoring."""
 
-from typing import List
+from typing import List, Set
 
 import pytest
 
@@ -127,11 +127,18 @@ def test_wait_for_user_jobs_cancels_directly_blocked_run_job(
     monkeypatch.setattr(slurm, "queued_jobs", lambda user: next(queued, {}))
     monkeypatch.setattr(slurm, "cancel_job", cancelled.append)
 
+    reported: Set[str] = set()
     outcome = slurm.wait_for_user_jobs(
-        "me", job_ids={"111"}, check_interval=1, max_wait=10, sleep=lambda _: None
+        "me",
+        job_ids={"111"},
+        check_interval=1,
+        max_wait=10,
+        sleep=lambda _: None,
+        cancelled=reported,
     )
     assert outcome == "dependency_never_satisfied"
     assert cancelled == ["111"]
+    assert reported == {"111"}
 
 
 def test_wait_for_user_jobs_cancels_cascading_dependency_failures(

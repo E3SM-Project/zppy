@@ -21,19 +21,35 @@ INTEGRATION_TEST_FILES: Tuple[str, ...] = (
     "tests/integration/test_bash_generation.py",
     "tests/integration/test_campaign.py",
     "tests/integration/test_defaults.py",
-    "tests/integration/test_bundles.py",
+    "tests/integration/test_bundles.py",  # BUNDLES_TEST_FILE
 )
 
 
-def integration_test_files_for_tasks(tasks: Sequence[str]) -> Tuple[str, ...]:
-    """Run broad zppy integration tests only when the full task set is selected."""
-    return INTEGRATION_TEST_FILES if set(tasks) == set(TASK_NAMES) else ()
+BUNDLES_TEST_FILE: str = "tests/integration/test_bundles.py"
+
+
+def integration_test_files_for_tasks(
+    tasks: Sequence[str], cfgs: Sequence[str] | None = None
+) -> Tuple[str, ...]:
+    """Run broad zppy integration tests only when the full task set is selected.
+
+    ``test_bundles.py`` checks the output of a bundles cfg, so it is left out
+    when ``cfgs`` is given and selects none: it could only fail.
+    """
+    if set(tasks) != set(TASK_NAMES):
+        return ()
+    if cfgs is not None and not any(is_bundles_cfg(cfg) for cfg in cfgs):
+        return tuple(
+            path for path in INTEGRATION_TEST_FILES if path != BUNDLES_TEST_FILE
+        )
+    return INTEGRATION_TEST_FILES
 
 
 # "Tests of the tests" -- the unit tests covering the image checker itself.
 IMAGE_HELPER_TEST_FILES: Tuple[str, ...] = (
     "tests/images/test_image_checker.py",
     "tests/images/test_image_severity.py",
+    "tests/images/test_image_summary_report.py",
 )
 
 DEFAULT_CFGS_TO_RUN: Tuple[str, ...] = tuple(cfg.name for cfg in WEEKLY_CFGS)
@@ -129,9 +145,11 @@ MACHINE_PROFILES: Dict[str, MachineProfile] = {
             "source /global/common/software/e3sm/anaconda_envs/"
             "load_latest_e3sm_unified_pm-cpu.sh"
         ),
+        # The image checker can outlast the debug QOS's one-hour limit, so it
+        # runs in the regular QOS.
         sbatch_directives=(
-            "#SBATCH --qos=debug",
-            "#SBATCH --time=01:00:00",
+            "#SBATCH --qos=regular",
+            "#SBATCH --time=06:00:00",
             "#SBATCH --constraint=cpu",
         ),
         cfg_suffix="pm-cpu",

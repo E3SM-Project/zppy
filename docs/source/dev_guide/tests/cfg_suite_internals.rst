@@ -42,7 +42,11 @@ function; it runs it as an explicit state machine over six stages --
 -- defined as the ``STAGES`` tuple, plus a set of terminal failure states
 (``FAILURE_STAGES``: ``prepare_failed``, ``submission_failed``,
 ``dependency_never_satisfied``, ``timed_out``, ``validation_failed``) that a
-run can land in instead of progressing.
+run can land in instead of progressing. ``dependency_never_satisfied`` is
+kept so older ``status.json`` files still load; a run no longer stops there.
+Cancellations are recorded under ``cancelled_jobs`` in ``status.json``, the
+run continues, and ``validate`` ends in ``validation_failed`` once its checks
+have run.
 
 After every stage, the run's current stage and accumulated state are written
 to ``status.json`` under the run directory (see :mod:`tests.cfg_suite.layout`
@@ -213,7 +217,9 @@ of interest has left the set of non-terminal states
 like ``CANCELLED by <uid>``). It does not interpret *why* a job ended in a
 given state -- that is left entirely to `Validation: three checks, in order`_,
 which reads the job's own status files. ``slurm.py``'s only job is knowing
-when the queue has drained.
+when the queue has drained, and cancelling this run's jobs that SLURM reports
+as ``DependencyNeverSatisfied``; ``wait_for_user_jobs`` adds their IDs to an
+optional ``cancelled`` set so ``automation.py`` can record them.
 
 Validation: three checks, in order
 =====================================
@@ -226,7 +232,10 @@ only means something once the one before it has passed:
    cleanly, nothing downstream of it is trustworthy, so this check runs
    first.
 2. The integration test suite (``INTEGRATION_TEST_FILES`` from ``params.py``,
-   in the documented order) passes.
+   in the documented order) passes. ``integration_test_files_for_tasks`` runs
+   it only for a full task selection, and drops ``test_bundles.py`` when no
+   bundles cfg is selected; the dropped file is recorded in
+   ``pytest_skipped``.
 3. The image checker -- submitted as its own batch job, since it needs a
    compute node that the orchestration process itself does not hold --
    finds no differences that need review.
@@ -301,6 +310,14 @@ because the run that died before producing some artifact is exactly the run
 whose report a maintainer most needs to read. Every lookup into the
 accumulated state is written to degrade to "not available" rather than
 propagate a ``KeyError`` up through ``automation.py``'s final step.
+
+The image section embeds the run's ``test_images_summary_<tag>.md`` and then,
+through :mod:`tests.integration.image_summary_report`, the same rows filtered
+to those with a nonzero ``Total needing attention`` and grouped by task. That
+module parses the table ``construct_markdown_summary_table`` writes, and a test
+feeds it that function's real output, so a renamed column fails in CI rather
+than silently emptying the section. An unreadable summary file just leaves the
+two tables out.
 
 A self-contained viewer for image diffs
 ==========================================

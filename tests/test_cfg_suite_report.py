@@ -66,6 +66,140 @@ def test_non_ok_status_files_fail_the_report(paths) -> None:
     assert report["status"] == "jobs_failed"
 
 
+def test_cancelled_jobs_fail_the_report_and_are_listed(paths) -> None:
+    # A run continues past a DependencyNeverSatisfied cancellation, so the
+    # report must say which jobs went missing even if every status file read OK.
+    status = _passing_status()
+    status["stage"] = "validation_failed"
+    status["cancelled_jobs"] = [
+        {"stage": "submit", "cfgs": ["weekly_comprehensive_v3"], "job_ids": ["42"]}
+    ]
+    report = report_module.render_report(status, paths)
+    markdown = report_module.render_markdown(report)
+
+    assert report["status"] == "jobs_failed"
+    assert report["cancelled_jobs"] == status["cancelled_jobs"]
+    assert "## SLURM jobs cancelled (DependencyNeverSatisfied)" in markdown
+    assert "`submit` stage: 1 job(s) cancelled (`42`)" in markdown
+    assert "`weekly_comprehensive_v3`" in markdown
+
+
+def test_runs_without_cancellations_have_no_cancellation_section(paths) -> None:
+    markdown = report_module.render_markdown(
+        report_module.render_report(_passing_status(), paths)
+    )
+    assert "SLURM jobs cancelled" not in markdown
+
+
+def test_skipped_integration_tests_are_listed_and_do_not_fail(paths) -> None:
+    status = _passing_status()
+    status["pytest_skipped"] = [
+        {
+            "path": "tests/integration/test_bundles.py",
+            "reason": "no bundles cfg selected",
+        }
+    ]
+    report = report_module.render_report(status, paths)
+    markdown = report_module.render_markdown(report)
+
+    assert report["status"] == "passed"
+    assert (
+        "| `tests/integration/test_bundles.py` | skipped (no bundles cfg selected) |"
+        in markdown
+    )
+
+
+def test_unit_test_results_are_listed(paths) -> None:
+    status = _passing_status()
+    status["unit_tests"] = [
+        {
+            "repo": "zppy",
+            "targets": ["tests/test_zppy_main.py"],
+            "passed": True,
+            "returncode": 0,
+        },
+        {
+            "repo": "zppy_interfaces",
+            "targets": ["tests/unit/pcmdi_diags"],
+            "passed": False,
+            "returncode": 1,
+        },
+    ]
+    markdown = report_module.render_markdown(report_module.render_report(status, paths))
+
+    assert "## Unit tests" in markdown
+    assert "| `zppy` | `tests/test_zppy_main.py` | pass |" in markdown
+    assert "| `zppy_interfaces` | `tests/unit/pcmdi_diags` | **FAIL** |" in markdown
+
+
+def test_skipped_unit_tests_are_reported(paths) -> None:
+    status = _passing_status()
+    status["unit_tests_skipped"] = True
+    markdown = report_module.render_markdown(report_module.render_report(status, paths))
+    assert "_Skipped at the caller's request._" in markdown
+
+
+def test_image_section_embeds_the_summary_and_its_failures_by_task(
+    tmp_path, paths
+) -> None:
+    summary = tmp_path / "test_images_summary_tag.md"
+    header = (
+        "| Test name | Total images | Correct images | Identical | Cosmetic only |"
+        " Missing | Needs review (excluding missing) | Total needing attention |"
+        " Severity |"
+    )
+    summary.write_text(
+        "\n".join(
+            [
+                "# Summary of test results",
+                "",
+                header,
+                "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+                "| comprehensive_v3_e3sm_diags | 4 | 3 | 3 | 0 | 0 | 1 | 1 | 1 minor |",
+                "| comprehensive_v3_ilamb | 4 | 4 | 4 | 0 | 0 | 0 | 0 | none |",
+            ]
+        )
+        + "\n"
+    )
+    status = _passing_status()
+    status["tasks"] = ["e3sm_diags", "ilamb"]
+    status["image_check"]["summary_path"] = str(summary)
+    status["image_check"]["stdout_path"] = "/run/image_checker_tag.o123"
+    status["image_check"]["stderr_path"] = "/run/image_checker_tag.e123"
+
+    markdown = report_module.render_markdown(report_module.render_report(status, paths))
+
+    assert "* Full output: `/run/image_checker_tag.o123`" in markdown
+    assert "* Errors: `/run/image_checker_tag.e123`" in markdown
+    complete = markdown.index("### Complete summary table")
+    failing = markdown.index("### Only checks needing attention, by task")
+    assert complete < failing
+    # The summary's own title is dropped; the report already has one.
+    assert "# Summary of test results" not in markdown
+    assert markdown.count("comprehensive_v3_ilamb") == 1
+    assert markdown.count("comprehensive_v3_e3sm_diags") == 2
+    assert "`e3sm_diags`" in markdown[failing:]
+
+
+def test_an_unreadable_image_summary_does_not_break_the_report(paths) -> None:
+    status = _passing_status()
+    status["image_check"]["summary_path"] = "/does/not/exist.md"
+    markdown = report_module.render_markdown(report_module.render_report(status, paths))
+    assert "Full summary: `/does/not/exist.md`" in markdown
+    assert "### Complete summary table" not in markdown
+
+
+def test_next_steps_point_at_promotion(paths) -> None:
+    markdown = report_module.render_markdown(
+        report_module.render_report(_passing_status(), paths)
+    )
+    assert "update_*_expected_files" not in markdown
+    assert (
+        "`python -m tests.cfg_suite.promote --machine chrysalis run 20260804_000001`"
+        in markdown
+    )
+
+
 def test_failing_integration_test_fails_the_report(paths) -> None:
     status = _passing_status()
     status["pytest_results"] = [

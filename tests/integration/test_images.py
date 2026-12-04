@@ -3,7 +3,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from multiprocessing import get_context
-from typing import Dict, List
+from typing import Dict, List, Tuple
 
 from tests.integration.image_checker import (
     Results,
@@ -85,6 +85,8 @@ def run_test(
 ) -> tuple[str, Dict[str, Results], str]:
     """Run a single test and return its name, results dict, and captured output."""
     captured_output = StringIO()
+    os.makedirs("images_logs", exist_ok=True)
+    log_filename = f"images_logs/test_{test_name}.log"
 
     try:
         test_results_dict: Dict[str, Results] = dict()
@@ -103,21 +105,30 @@ def run_test(
         output = captured_output.getvalue()
 
         # Write to individual log file
-        log_filename = f"images_logs/test_{test_name}.log"
-        os.makedirs(
-            "images_logs", exist_ok=True
-        )  # Creates directory if it doesn't exist
         with open(log_filename, "w") as f:
             f.write(output)
 
         return test_name, test_results_dict, output
     except Exception as e:
         output = captured_output.getvalue()
-        # Still write the partial output
-        log_filename = f"test_{test_name}.log"
+        # Still write the partial output, beside the other tests' logs.
         with open(log_filename, "w") as f:
             f.write(output)
         raise e
+
+
+def evaluate_results(
+    ordered_results_dict: Dict[str, Results],
+) -> Tuple[List[str], List[str]]:
+    """Return the checks that failed and the checks that had no baseline."""
+    failed_keys: List[str] = []
+    no_baseline_keys: List[str] = []
+    for key, tr in ordered_results_dict.items():
+        if tr.baseline_missing:
+            no_baseline_keys.append(key)
+        elif tr.image_count_total != tr.image_count_correct:
+            failed_keys.append(key)
+    return failed_keys, no_baseline_keys
 
 
 def test_images():
@@ -137,6 +148,9 @@ def test_images():
     diff_dir_suffix = os.environ.get("ZPPY_IMAGE_DIFF_SUFFIX", "")
 
     test_results_dict: Dict[str, Results] = dict()
+    # Tests that raised. They are recorded and the rest carry on, so one broken
+    # check does not throw away every other check's results.
+    worker_errors: Dict[str, Exception] = dict()
     requested_tasks: List[str] = list(expansions["tasks_to_run"])
 
     # Prepare test configurations
@@ -145,7 +159,7 @@ def test_images():
     try:
         # Run tests in parallel using ProcessPoolExecutor for isolated stdout/stderr
         print(f"Running {len(test_configs)} tests in parallel")
-        print("Individual test logs will be written to test_<name>.log files")
+        print("Individual test logs will be written to images_logs/test_<name>.log")
         with ProcessPoolExecutor(
             max_workers=6, mp_context=get_context("forkserver")
         ) as executor:
@@ -162,17 +176,15 @@ def test_images():
                     # Merge all results from this test into the main dict
                     test_results_dict.update(results_dict)
                     print(
-                        f"✓ Completed: {test_name} ({len(results_dict)} tasks) (log: test_{test_name}.log)"
+                        f"✓ Completed: {test_name} ({len(results_dict)} tasks)"
+                        f" (log: images_logs/test_{test_name}.log)"
                     )
                 except Exception as e:
                     print(f"✗ Test {test_name} generated an exception: {e}")
-                    # Still try to write partial results
-                    construct_markdown_summary_table(
-                        test_results_dict, "early_test_images_summary.md"
-                    )
-                    raise e
+                    worker_errors[test_name] = e
 
     except Exception as e:
+        # The executor itself failed, not one test.
         construct_markdown_summary_table(
             test_results_dict, "early_test_images_summary.md"
         )
@@ -185,26 +197,45 @@ def test_images():
 
     print("\nTest Summary:")
     # Using alignment specifiers:
-    print(f"{'Test':<50} {'Total':>10} {'Correct':>10} {'Status':>10}")
-    print("-" * 82)
+    print(f"{'Test':<50} {'Total':>10} {'Correct':>10} {'Status':>14}")
+    print("-" * 86)
 
-    all_passed = True
+    failed_keys, no_baseline_keys = evaluate_results(ordered_results_dict)
     for key, tr in ordered_results_dict.items():
-        status = (
-            "✓ PASS" if tr.image_count_total == tr.image_count_correct else "✗ FAIL"
-        )
-        if tr.image_count_total != tr.image_count_correct:
-            all_passed = False
+        if tr.baseline_missing:
+            status = "⚠ NO BASELINE"
+        elif key in failed_keys:
+            status = "✗ FAIL"
+        else:
+            status = "✓ PASS"
         print(
-            f"{key:<50} {tr.image_count_total:>10} {tr.image_count_correct:>10} {status:>10}"
+            f"{key:<50} {tr.image_count_total:>10} {tr.image_count_correct:>10} {status:>14}"
         )
 
-    print("-" * 82)
+    print("-" * 86)
 
-    if not all_passed:
+    if failed_keys:
         print(
-            "\n⚠ Some tests had mismatched or missing images. Check individual log files for details."
+            "\n✗ Some tests had mismatched or missing images. Check individual log files for details."
+        )
+    if no_baseline_keys:
+        print(
+            "\n⚠ No baseline for: "
+            + ", ".join(no_baseline_keys)
+            + "\n  Nothing was compared for these. Promote a reviewed run that"
+            " includes them to create one."
+        )
+    if worker_errors:
+        print(
+            "\n✗ Some tests raised exceptions: "
+            + ", ".join(f"{name} ({err})" for name, err in worker_errors.items())
         )
 
-    for tr in ordered_results_dict.values():
-        assert tr.image_count_total == tr.image_count_correct
+    # A missing baseline is a loud warning by default, since adding a cfg or
+    # task always needs a first promotion. ZPPY_REQUIRE_BASELINES=1 makes it a
+    # failure.
+    require_baselines = os.environ.get("ZPPY_REQUIRE_BASELINES") == "1"
+    assert not worker_errors, f"Tests raised exceptions: {worker_errors}"
+    assert not failed_keys, f"Image check failures: {failed_keys}"
+    if require_baselines:
+        assert not no_baseline_keys, f"Missing baselines: {no_baseline_keys}"

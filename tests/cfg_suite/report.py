@@ -22,6 +22,7 @@ from tests.cfg_suite.provenance import REPO_CONDA_PACKAGES
 from tests.cfg_suite.slurm import job_passed
 from tests.cfg_suite.validate import reviewable_count
 from tests.integration.image_severity import REVIEWABLE_SEVERITIES
+from tests.integration.image_summary_report import render_failing_image_summary_text
 
 logger: logging.Logger = logging.getLogger(__name__)
 
@@ -55,13 +56,20 @@ def render_report(status: Dict[str, Any], layout: RunLayout) -> Dict[str, Any]:
 
     return {
         "schema_version": SCHEMA_VERSION,
-        "status": _report_status(stage, sweep, pytest_results, image_check),
+        "status": _report_status(
+            stage,
+            sweep,
+            pytest_results,
+            image_check,
+            _sequence(status.get("cancelled_jobs")),
+        ),
         "stage": stage,
         "tag": status.get("tag"),
         "machine": status.get("machine"),
         "baseline": _mapping(status.get("baseline")),
         "baseline_by_cfg_task": _mapping(status.get("baseline_by_cfg_task")),
         "error": status.get("error"),
+        "cancelled_jobs": _sequence(status.get("cancelled_jobs")),
         "cfgs": list(status.get("cfgs") or []),
         "tasks": list(status.get("tasks") or []),
         "repos": repos,
@@ -87,12 +95,17 @@ def render_report(status: Dict[str, Any], layout: RunLayout) -> Dict[str, Any]:
             }
             for result in pytest_results
         ],
+        "pytest_skipped": _sequence(status.get("pytest_skipped")),
+        "unit_tests": _sequence(status.get("unit_tests")),
+        "unit_tests_skipped": bool(status.get("unit_tests_skipped")),
         "image_check": {
             "job_id": image_check.get("job_id", ""),
             "state": image_check.get("state", "NOT_RUN"),
             "exit_code": image_check.get("exit_code", "N/A"),
             "summary_source": image_check.get("summary_source", "missing"),
             "summary_path": image_check.get("summary_path", ""),
+            "stdout_path": image_check.get("stdout_path", ""),
+            "stderr_path": image_check.get("stderr_path", ""),
             "severity_counts": severity_counts,
             "reviewable_count": reviewable_count(severity_counts),
         },
@@ -149,10 +162,13 @@ def render_markdown(report: Dict[str, Any]) -> str:
     if report.get("error"):
         lines.extend(["> " + str(report["error"]), ""])
 
+    lines.extend(_cancelled_jobs_section(report))
+
     lines.extend(_repos_section(report))
     lines.extend(_baseline_selection_section(report))
     lines.extend(_changes_since_baseline_section(report))
     lines.extend(_environment_section(report))
+    lines.extend(_unit_test_section(report))
     lines.extend(_status_section(report))
     lines.extend(_pytest_section(report))
     lines.extend(_image_section(report))
@@ -161,8 +177,10 @@ def render_markdown(report: Dict[str, Any]) -> str:
             "## Next steps",
             "",
             "Failures above are for human review. A cfg suite never promotes "
-            "expected results; that remains the separate, explicit "
-            "`update_*_expected_files_<machine>.sh` step.",
+            "its own results; after review, promote this run explicitly with "
+            "`python -m tests.cfg_suite.promote --machine "
+            f"{report.get('machine') or '<machine>'} run {report.get('tag') or '<tag>'}` "
+            "(add `--cfg`/`--task` for a partial update).",
             "",
         ]
     )
@@ -221,7 +239,8 @@ def _baseline_selection_section(report: Dict[str, Any]) -> List[str]:
         entry = _mapping(value)
         repos = _mapping(entry.get("repos"))
         if entry.get("state") == "not-compared":
-            run = "new cfg: no baseline (not compared)"
+            reason = str(entry.get("reason") or "new cfg")
+            run = f"{reason}: no baseline (not compared)"
             produced = "—"
             commits = "—"
             lines.append(f"| `{cfg}` | `{task}` | {run} | {produced} | {commits} |")
@@ -305,6 +324,45 @@ def _changes_since_baseline_section(report: Dict[str, Any]) -> List[str]:
         ):
             lines.append("_No changes since the baseline._")
         lines.append("")
+    return lines
+
+
+def _cancelled_jobs_section(report: Dict[str, Any]) -> List[str]:
+    """Say which jobs were cancelled for an unsatisfiable dependency.
+
+    The run carries on past a cancellation, so the sections below describe
+    whatever did finish; this explains why some of it is missing.
+    """
+    cancelled: List[Dict[str, Any]] = _sequence(report.get("cancelled_jobs"))
+    if not cancelled:
+        return []
+    lines: List[str] = ["## SLURM jobs cancelled (DependencyNeverSatisfied)", ""]
+    for entry in cancelled:
+        job_ids = [str(job_id) for job_id in entry.get("job_ids") or []]
+        cfgs = [str(cfg) for cfg in entry.get("cfgs") or []]
+        lines.append(
+            f"* `{entry.get('stage') or 'unknown'}` stage: "
+            f"{len(job_ids)} job(s) cancelled"
+            + (
+                f" ({', '.join(f'`{job_id}`' for job_id in job_ids)})"
+                if job_ids
+                else ""
+            )
+            + (
+                f" while waiting on {', '.join(f'`{cfg}`' for cfg in cfgs)}"
+                if cfgs
+                else ""
+            )
+        )
+    lines.extend(
+        [
+            "",
+            "The checks below still ran against whatever output exists. A "
+            "cancelled job usually means an upstream task failed; check that "
+            "task's own `.o`/`.e` output.",
+            "",
+        ]
+    )
     return lines
 
 
@@ -558,17 +616,83 @@ def _status_section(report: Dict[str, Any]) -> List[str]:
     return lines
 
 
+def _unit_test_section(report: Dict[str, Any]) -> List[str]:
+    """Render the unit tests that gated the run."""
+    results: List[Dict[str, Any]] = _sequence(report.get("unit_tests"))
+    if report.get("unit_tests_skipped"):
+        return ["## Unit tests", "", "_Skipped at the caller's request._", ""]
+    if not results:
+        return []
+    lines: List[str] = [
+        "## Unit tests",
+        "",
+        "| Repository | Tests | Result |",
+        "| --- | --- | --- |",
+    ]
+    for result in results:
+        targets = [str(target) for target in result.get("targets") or []]
+        outcome: str = "pass" if result.get("passed") else "**FAIL**"
+        lines.append(
+            f"| `{result.get('repo')}` | "
+            + ", ".join(f"`{target}`" for target in targets)
+            + f" | {outcome} |"
+        )
+    lines.append("")
+    return lines
+
+
+def _read_summary(path: str) -> str:
+    """Read the image summary, or return nothing if it cannot be read."""
+    if not path:
+        return ""
+    try:
+        with open(path, encoding="utf-8") as stream:
+            return stream.read()
+    except OSError as error:
+        logger.warning("Could not read the image summary %s: %s", path, error)
+        return ""
+
+
+def _image_summary_lines(report: Dict[str, Any], summary_path: str) -> List[str]:
+    """Embed the image summary, then only its rows needing attention by task."""
+    text: str = _read_summary(summary_path)
+    if not text:
+        return []
+    # Drop the summary's own H1 so it does not sit beside the report's title.
+    body: List[str] = [
+        line
+        for index, line in enumerate(text.splitlines())
+        if not (index == 0 and line.startswith("# "))
+    ]
+    tasks: List[str] = [str(task) for task in report.get("tasks") or []]
+    return [
+        "### Complete summary table",
+        "",
+        *body,
+        "",
+        "### Only checks needing attention, by task",
+        "",
+        render_failing_image_summary_text(text, tasks).rstrip("\n"),
+        "",
+    ]
+
+
 def _pytest_section(report: Dict[str, Any]) -> List[str]:
     """Render the integration test outcomes."""
     results: List[Dict[str, Any]] = _sequence(report.get("pytest_results"))
+    skipped: List[Dict[str, Any]] = _sequence(report.get("pytest_skipped"))
     lines: List[str] = ["## Integration tests", ""]
-    if not results:
+    if not results and not skipped:
         return lines + ["_The integration tests did not run._", ""]
 
     lines.extend(["| Test | Result |", "| --- | --- |"])
     for result in results:
         outcome: str = "pass" if result.get("passed") else "**FAIL**"
         lines.append(f"| `{result.get('path')}` | {outcome} |")
+    for entry in skipped:
+        lines.append(
+            f"| `{entry.get('path')}` | skipped ({entry.get('reason') or 'not applicable'}) |"
+        )
     lines.append("")
     return lines
 
@@ -590,8 +714,12 @@ def _image_section(report: Dict[str, Any]) -> List[str]:
         f"* Terminal state: `{image.get('state', 'unknown')}`",
         f"* Exit code: `{image.get('exit_code', 'unknown')}`",
         f"* Summary source: `{image.get('summary_source', 'unknown')}`",
-        "",
     ]
+    if image.get("stdout_path"):
+        lines.append(f"* Full output: `{image['stdout_path']}`")
+    if image.get("stderr_path"):
+        lines.append(f"* Errors: `{image['stderr_path']}`")
+    lines.append("")
 
     counts: Dict[str, Any] = _mapping(image.get("severity_counts"))
     if not counts:
@@ -618,6 +746,7 @@ def _image_section(report: Dict[str, Any]) -> List[str]:
                 "",
             ]
         )
+    lines.extend(_image_summary_lines(report, str(image.get("summary_path") or "")))
     return lines
 
 
@@ -626,12 +755,13 @@ def _report_status(
     sweep: Dict[str, Any],
     pytest_results: Sequence[Dict[str, Any]],
     image_check: Dict[str, Any],
+    cancelled_jobs: Sequence[Dict[str, Any]] = (),
 ) -> str:
     """Map a run's stage and findings onto one overall status."""
     if stage not in (_PASSED, "validate", "report", "validation_failed"):
         return "incomplete"
 
-    if sweep and not sweep.get("passed", False):
+    if cancelled_jobs or (sweep and not sweep.get("passed", False)):
         return "jobs_failed"
     if pytest_results and not all(
         result.get("returncode") == 0 for result in pytest_results

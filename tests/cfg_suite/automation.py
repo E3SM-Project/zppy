@@ -24,6 +24,7 @@ import json
 import logging
 import os
 import re
+import resource
 import shlex
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -209,11 +210,50 @@ def main(argv: Sequence[str] | None = None) -> int:
         run = _start_run(args)
     except ValueError as error:
         parser.error(str(error))
+    submits_jobs: bool = bool(
+        {"submit", "bundles"} & set(_stages_to_run(args.start_stage, args.stop_after))
+    )
+    try:
+        ensure_unlimited_stack()
+    except RuntimeError as error:
+        if submits_jobs:
+            parser.error(str(error))
+        logger.warning("%s", error)
     logger.info(
         "Effective cfg-suite configuration:\n%s",
         json.dumps(run.status["configuration"], indent=2, sort_keys=True),
     )
     return run_cfg_suite(run)
+
+
+def ensure_unlimited_stack() -> None:
+    """Raise the stack size soft limit to unlimited, as MPAS-Analysis needs.
+
+    MPAS-Analysis segfaults with a limited stack, which ``screen`` can start
+    with. The limit is inherited by every command this process runs, and SLURM
+    propagates the submitting shell's limits to its jobs, so raising it here
+    covers the zppy submissions too. A process can only raise its soft limit
+    as far as the hard limit.
+
+    Raises
+    ------
+    RuntimeError
+        If the hard limit does not allow an unlimited stack.
+    """
+    soft, hard = resource.getrlimit(resource.RLIMIT_STACK)
+    if soft == resource.RLIM_INFINITY:
+        return
+    try:
+        resource.setrlimit(resource.RLIMIT_STACK, (resource.RLIM_INFINITY, hard))
+    except (ValueError, OSError) as error:
+        limit = "unlimited" if hard == resource.RLIM_INFINITY else str(hard)
+        raise RuntimeError(
+            f"The stack size soft limit is {soft} (hard limit: {limit}), but "
+            "MPAS-Analysis needs 'unlimited'. Run 'ulimit -s unlimited' before "
+            "starting the cfg suite, or ask a system administrator to raise the "
+            f"hard limit ({error})."
+        ) from error
+    logger.info("Raised the stack size soft limit from %s to unlimited", soft)
 
 
 def _start_run(args: argparse.Namespace) -> _Run:
@@ -644,11 +684,21 @@ def _record_baseline(run: _Run) -> RunLayout | None:
                 }
                 continue
             manifest = read_json_object(selected.manifest)
+            baseline_tasks: List[str] = _string_list(manifest.get("tasks"))
+            reason: str = ""
             if cfg not in _string_list(manifest.get("cfgs")):
-                logger.info("No baseline for new cfg %s in %s", cfg, selected.root)
+                reason = "new cfg"
+            elif baseline_tasks and task not in baseline_tasks:
+                # For example, a baseline promoted from a --task subset, or a
+                # task added to this cfg since.
+                reason = "task not in baseline"
+            if reason:
+                logger.info(
+                    "No baseline for %s/%s in %s: %s", cfg, task, selected.root, reason
+                )
                 baseline_by_cfg_task[f"{cfg}:{task}"] = {
                     "state": "not-compared",
-                    "reason": "new cfg",
+                    "reason": reason,
                     "tag": "",
                     "run_dir": "",
                     "generated": "",
@@ -718,6 +768,10 @@ def _run_unit_tests(run: _Run) -> None:
     A failure here means the run would be testing known-broken code, so it stops
     the run rather than being recorded and carried forward.
     """
+    # Recorded so the report can say what gated this run.
+    results: List[Dict[str, object]] = []
+    run.status["unit_tests"] = results
+    run.status["unit_tests_skipped"] = bool(run.args.skip_unit_tests)
     if run.args.skip_unit_tests:
         logger.warning("Skipping unit tests at the caller's request")
         return
@@ -754,6 +808,14 @@ def _run_unit_tests(run: _Run) -> None:
         returncode, output = run_command_status(
             run.environment(repo_name).run_args(["python", "-m", "pytest", *targets]),
             cwd=checkout.path,
+        )
+        results.append(
+            {
+                "repo": repo_name,
+                "targets": targets,
+                "passed": returncode == 0,
+                "returncode": returncode,
+            }
         )
         if returncode != 0:
             raise StageError(
@@ -885,6 +947,9 @@ def _stage_generate(run: _Run) -> None:
 
 def _stage_submit(run: _Run) -> None:
     """Submit every cfg, then wait for the queue to drain."""
+    # A fresh submission supersedes any cancellations a previous attempt with
+    # this tag recorded.
+    run.status["cancelled_jobs"] = []
     _submit_cfgs(run, run.cfgs, run.args.max_wait_submit)
 
 
@@ -993,19 +1058,37 @@ def _wait(run: _Run, max_wait: int, cfgs: Sequence[str] | None = None) -> None:
             if len(fields) > 1 and fields[0] in ("WAITING", "RUNNING"):
                 job_ids.add(fields[1])
 
+    cancelled: Set[str] = set()
     outcome: str = wait_for_user_jobs(
         run.username,
         job_ids=job_ids,
         check_interval=run.args.poll_seconds,
         max_wait=max_wait,
+        cancelled=cancelled,
     )
     if outcome == "dependency_never_satisfied":
-        raise StageError(
-            "dependency_never_satisfied",
-            "One or more jobs had an unsatisfiable dependency; blocked jobs were "
-            "cancelled after this run's queue drained. Check the status files of "
-            "the jobs that failed first.",
+        # Not a reason to stop: whatever did finish is still worth validating,
+        # and the status sweep reports what did not. The cancellation is
+        # recorded so validation fails and the report says why.
+        entry: Dict[str, object] = {
+            "stage": str(run.status.get("stage") or ""),
+            "cfgs": list(selected_cfgs),
+            "job_ids": sorted(cancelled),
+        }
+        recorded = run.status.get("cancelled_jobs")
+        cancelled_jobs: List[object] = (
+            list(recorded) if isinstance(recorded, list) else []
         )
+        cancelled_jobs.append(entry)
+        run.status["cancelled_jobs"] = cancelled_jobs
+        run.write_status()
+        logger.warning(
+            "%s job(s) had an unsatisfiable dependency and were cancelled (%s). "
+            "Continuing so validation can report what did finish.",
+            len(cancelled),
+            ", ".join(sorted(cancelled)) or "IDs unknown",
+        )
+        return
     if outcome == "timed_out":
         raise StageError("timed_out", f"Jobs did not finish within {max_wait} seconds.")
 
@@ -1039,11 +1122,21 @@ def _stage_validate(run: _Run) -> None:
     )
 
     plotting_selected: bool = bool(set(run.tasks) & set(PLOTTING_TASKS))
-    integration_tests: Sequence[str] = integration_test_files_for_tasks(run.tasks)
+    integration_tests: Sequence[str] = integration_test_files_for_tasks(
+        run.tasks, run.cfgs
+    )
     pytest_results = validate.run_pytest_files(
         worktree, zppy_env, test_files=integration_tests
     )
     status["pytest_results"] = [asdict(result) for result in pytest_results]
+    skipped_tests: List[Dict[str, str]] = [
+        {"path": path, "reason": "no bundles cfg selected"}
+        for path in integration_test_files_for_tasks(run.tasks)
+        if path not in integration_tests
+    ]
+    status["pytest_skipped"] = skipped_tests
+    for skipped in skipped_tests:
+        logger.info("Skipping %s: %s", skipped["path"], skipped["reason"])
 
     if plotting_selected:
         image_result = validate.run_image_checker(
@@ -1071,6 +1164,13 @@ def _stage_validate(run: _Run) -> None:
 
     validate.collect_artifacts(worktree, layout.root)
 
+    cancelled_jobs = status.get("cancelled_jobs")
+    if isinstance(cancelled_jobs, list) and cancelled_jobs:
+        raise StageError(
+            "validation_failed",
+            "Jobs with an unsatisfiable dependency were cancelled; check the "
+            "status files of the upstream jobs that failed first.",
+        )
     if not sweep.passed or not all(result.passed for result in pytest_results):
         raise StageError(
             "validation_failed",
