@@ -73,13 +73,26 @@ def main():
     # One run per ensemble init/member; a single run when no ensemble is set.
     # Placeholders are replaced before validation, so typed parameters such as
     # `start_month = {init_month}` validate against their resolved values.
+    # Bundles are shared across runs, so `bundle = "ts_{init}"` collects
+    # every member of an init into one job.
+    existing_bundles: List[Bundle] = []
     for labels, run_config in expand_ensemble(config):
         if labels:
             logger.info(f"Ensemble run: {labels}")
-        _run(run_config, labels, template_dir, args, plugins)
+        existing_bundles = _run(
+            run_config, labels, template_dir, args, plugins, existing_bundles
+        )
+    _submit_bundles(run_config, existing_bundles)
 
 
-def _run(config: ConfigObj, labels, template_dir: str, args, plugins) -> None:
+def _run(
+    config: ConfigObj,
+    labels,
+    template_dir: str,
+    args,
+    plugins,
+    existing_bundles: List[Bundle],
+) -> List[Bundle]:
     # Validate
     _validate_config(config)
     # Add templateDir to config
@@ -140,7 +153,7 @@ def _run(config: ConfigObj, labels, template_dir: str, args, plugins) -> None:
             shutil.copy(provenance_settings, www_provenance_settings)
     if args.last_year:
         config["default"]["last_year"] = args.last_year
-    _launch_scripts(config, script_dir, job_ids_file, plugins)
+    return _launch_scripts(config, script_dir, job_ids_file, plugins, existing_bundles)
 
 
 def _get_args():
@@ -334,9 +347,13 @@ def _set_default_www(machine_info: MachineInfo, config: ConfigObj) -> None:
     config["default"]["www"] = infer_simboard_www(machine_info, config, case_group)
 
 
-def _launch_scripts(config: ConfigObj, script_dir, job_ids_file, plugins) -> None:
-    existing_bundles: List[Bundle] = []
-
+def _launch_scripts(
+    config: ConfigObj,
+    script_dir,
+    job_ids_file,
+    plugins,
+    existing_bundles: List[Bundle],
+) -> List[Bundle]:
     # predefined bundles
     existing_bundles = predefined_bundles(config, script_dir, existing_bundles)
 
@@ -384,7 +401,10 @@ def _launch_scripts(config: ConfigObj, script_dir, job_ids_file, plugins) -> Non
             plugin["path"], config, script_dir, existing_bundles, job_ids_file
         )
 
-    # Submit bundle jobs
+    return existing_bundles
+
+
+def _submit_bundles(config: ConfigObj, existing_bundles: List[Bundle]) -> None:
     for b in existing_bundles:
         skip = check_status(b.bundle_status)
         if skip:
@@ -396,7 +416,7 @@ def _launch_scripts(config: ConfigObj, script_dir, job_ids_file, plugins) -> Non
                 b.bundle_file,
                 b.bundle_status,
                 b.export,
-                job_ids_file,
+                b.job_ids_file,
                 dependFiles=list(b.dependencies_external),
-                fail_on_dependency_skip=config["default"]["fail_on_dependency_skip"],
+                fail_on_dependency_skip=b.fail_on_dependency_skip,
             )

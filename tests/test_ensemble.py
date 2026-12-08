@@ -1,10 +1,13 @@
 import subprocess
+from typing import List
+from unittest import mock
 
 import jinja2
 import pytest
 from configobj import ConfigObj
 
 from tests.test_vertical_remap import BASE_PARAMETERS, TEMPLATE_DIR
+from zppy.bundle import Bundle, handle_bundles, predefined_bundles
 from zppy.ensemble import brace_expand, expand_ensemble, substitute
 from zppy.ts import set_ncclimo_years
 
@@ -171,3 +174,101 @@ def test_ts_default_start_month_is_unchanged():
     script = _render_ts(yr_start=1850, yr_end=1851, ypf=2)
     assert "--yr_end=1851 \\\n--ypf=2 \\" in script
     assert "mth_srt" not in script
+
+
+# Bundles across members #######################################################
+
+
+def _bundle_context(script_dir, name="ts_1980050100"):
+    return {
+        "bundle": name,
+        "account": "my_account",
+        "constraint": "",
+        "dry_run": True,
+        "debug": False,
+        "environment_commands": "",
+        "scriptDir": str(script_dir),
+        "mail_type": "",
+        "mail_user": "",
+        "nodes": 1,
+        "partition": "debug",
+        "reservation": "",
+        "qos": "regular",
+        "walltime": "01:00:00",
+        "fail_on_dependency_skip": False,
+    }
+
+
+def _render_bundle(bundle):
+    config = ConfigObj(
+        {
+            "default": {
+                "machine": "chrysalis",
+                "account": "my_account",
+                "templateDir": TEMPLATE_DIR,
+            }
+        }
+    )
+    bundle.render(config)
+    with open(bundle.bundle_file) as f:
+        return f.read()
+
+
+def test_bundle_collects_members_of_one_init(tmp_path):
+    dirs = {m: tmp_path / m / "post" / "scripts" for m in ("EN00", "EN01")}
+    for d in dirs.values():
+        d.mkdir(parents=True)
+    bundles: List[Bundle] = []
+    for member, d in dirs.items():
+        c = _bundle_context(d)
+        bundles = handle_bundles(c, f"{d}/ts_atm.bash", "ALL", existing_bundles=bundles)
+    assert len(bundles) == 1
+    bundle = bundles[0]
+    assert bundle.script_dir == str(dirs["EN00"])
+    assert bundle.job_ids_file == f"{dirs['EN00']}/jobids.txt"
+    script = _render_bundle(bundle)
+    # Tasks in the bundle's own directory keep the bare name used today;
+    # another member's task is called by absolute path.
+    assert "\n  ./ts_atm.bash\n" in script
+    assert f"\n  {dirs['EN01']}/ts_atm.bash\n" in script
+    assert f"\ntask={dirs['EN01']}/ts_atm.bash\n" in script
+
+
+def test_bundle_per_init(tmp_path):
+    bundles: List[Bundle] = []
+    for init in ("1980050100", "1980110100"):
+        for member in ("EN00", "EN01"):
+            d = tmp_path / init / member / "post" / "scripts"
+            d.mkdir(parents=True)
+            c = _bundle_context(d, name=f"ts_{init}")
+            bundles = handle_bundles(
+                c, f"{d}/ts_atm.bash", "ALL", existing_bundles=bundles
+            )
+    assert [b.bundle_name for b in bundles] == ["ts_1980050100", "ts_1980110100"]
+    assert all(len(b.tasks) == 2 for b in bundles)
+
+
+def test_bundle_without_ensemble_is_unchanged(tmp_path):
+    bundles: List[Bundle] = []
+    for task in ("ts_a.bash", "climo_b.bash"):
+        c = _bundle_context(tmp_path, name="bundle1")
+        bundles = handle_bundles(
+            c, f"{tmp_path}/{task}", "ALL", existing_bundles=bundles
+        )
+    script = _render_bundle(bundles[0])
+    assert "task=ts_a.bash\n" in script
+    assert "\n  ./ts_a.bash\n" in script
+    assert "\n  ./climo_b.bash\n" in script
+    assert str(tmp_path) + "/ts_a.bash" not in script
+
+
+def test_predefined_bundle_is_created_once(tmp_path):
+    config = ConfigObj(
+        {"bundle": {"active": True, "ts_1980050100": {"walltime": "02:00:00"}}}
+    )
+    tasks = [dict(_bundle_context(tmp_path), subsection="ts_1980050100")]
+    bundles: List[Bundle] = []
+    for _ in range(2):
+        with mock.patch("zppy.bundle.get_tasks", return_value=[dict(t) for t in tasks]):
+            bundles = predefined_bundles(config, str(tmp_path), bundles)
+    assert len(bundles) == 1
