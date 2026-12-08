@@ -17,7 +17,7 @@ cd ${workdir}
 
 # Create symbolic links to input files
 input={{ input }}/{{ input_subdir }}
-for (( year={{ yr_start }}; year<={{ yr_end }}; year++ ))
+for (( year={{ yr_start }}; year<={{ yr_end_nco }}; year++ ))
 do
   YYYY=`printf "%04d" ${year}`
   for file in ${input}/{{ case }}.{{ input_files }}.${YYYY}-*.nc
@@ -38,7 +38,7 @@ then
 fi
 {%- endraw %}
 # as well as first file of next year to ensure that first and last years are complete
-year={{ yr_end + 1 }}
+year={{ yr_end_nco + 1 }}
 YYYY=`printf "%04d" ${year}`
 mapfile -t files < <( ls ${input}/{{ case }}.{{ input_files }}.${YYYY}-*.nc 2> /dev/null )
 {% raw -%}
@@ -84,8 +84,12 @@ cat input.txt | run_nco ncclimo \
 --parallel={{ parallel }} \
 {%- endif %}
 --yr_srt={{ yr_start }} \
---yr_end={{ yr_end }} \
---ypf={{ ypf }} \
+--yr_end={{ yr_end_nco }} \
+{%- if mth_srt > 0 %}
+--mth_srt={{ mth_srt }} \
+--mth_end={{ mth_end }} \
+{%- endif %}
+--ypf={{ ypf_nco }} \
 {% if mapping_file == '' -%}
 -o output \
 {%- elif mapping_file == 'glb' -%}
@@ -153,7 +157,7 @@ vrt_in_file='{{ vrt_in_file }}'
 IFS=',' read -ra vremap_vars <<< "{{ vrt_remap_vars }}"
 for var in "${vremap_vars[@]}"
 do
-  for file in output/${var}_{{ '%04d' % (yr_start) }}??_{{ '%04d' % (yr_end) }}??.nc
+  for file in output/${var}_{{ '%04d' % (yr_start) }}??_{{ '%04d' % (yr_end_nco) }}??.nc
   do
     if [ ! -f "${file}" ]; then continue; fi
     out_file=output_plev/$(basename "${file}")

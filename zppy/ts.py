@@ -53,6 +53,7 @@ def ts(config: ConfigObj, script_dir: str, existing_bundles, job_ids_file):
             if ("last_year" in c.keys()) and (c["yr_end"] > c["last_year"]):
                 continue  # Skip this year set
             c["ypf"] = s[1] - s[0] + 1
+            set_ncclimo_years(c)
             c["scriptDir"] = script_dir
             sub: str = get_value_from_parameter(
                 c, "subsection", "grid", ParameterInferenceType.SECTION_INFERENCE
@@ -89,3 +90,24 @@ def ts(config: ConfigObj, script_dir: str, existing_bundles, job_ids_file):
             print(f"   environment_commands={c['environment_commands']}")
 
     return existing_bundles
+
+
+# -----------------------------------------------------------------------------
+def set_ncclimo_years(c: Dict[str, Any]) -> None:
+    """Set the ncclimo year range for a chunk that starts in `start_month`.
+
+    A chunk of `ypf` years starting in May ends in April of the calendar year
+    after `yr_end`, so ncclimo needs `yr_end + 1` and one more year per file.
+    The output directory and status files keep the chunk length (`ypf`).
+    """
+    start_month: int = c.get("start_month") or 1
+    if start_month == 1:
+        c["mth_srt"] = 0
+        c["mth_end"] = 0
+        c["yr_end_nco"] = c["yr_end"]
+        c["ypf_nco"] = c["ypf"]
+    else:
+        c["mth_srt"] = start_month
+        c["mth_end"] = start_month - 1
+        c["yr_end_nco"] = c["yr_end"] + 1
+        c["ypf_nco"] = c["ypf"] + 1

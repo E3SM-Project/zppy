@@ -44,9 +44,13 @@ BASE_PARAMETERS: Dict[str, Any] = {
     "vrt_remap_file": "/path/to/vrt_remap_plev19.nc",
     "vrt_remap_vars": "T_mid",
     "walltime": "01:00:00",
+    "mth_end": 0,
+    "mth_srt": 0,
     "yr_end": 1851,
+    "yr_end_nco": 1851,
     "yr_start": 1850,
     "ypf": 2,
+    "ypf_nco": 2,
 }
 
 DERIVATION = "ncks -O -v ${vrt_vars}"

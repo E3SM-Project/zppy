@@ -26,10 +26,12 @@ class Bundle(object):
         self.reservation: str = c["reservation"]
         self.qos: str = c["qos"]
         self.walltime: str = c["walltime"]
+        self.fail_on_dependency_skip: bool = c.get("fail_on_dependency_skip", False)
 
         self.bundle_file: str = f"{self.script_dir}/{self.bundle_name}.bash"
         self.bundle_status: str = f"{self.script_dir}/{self.bundle_name}.status"
         self.bundle_output: str = self.bundle_file.strip(".bash") + ".o%j"
+        self.job_ids_file: str = os.path.join(self.script_dir, "jobids.txt")
 
         self.tasks: List[str] = []
         self.dependencies: Set[str] = set()
@@ -56,12 +58,20 @@ class Bundle(object):
         c["mail_user"] = self.mail_user
         c["qos"] = self.qos
         c["walltime"] = self.walltime
-        c["tasks"] = [os.path.split(t)[-1] for t in self.tasks]
+        c["tasks"] = [self._task_path(t) for t in self.tasks]
 
         # Create script
         with open(self.bundle_file, "w") as f:
             f.write(template.render(**c))
         make_executable(self.bundle_file)
+
+    def _task_path(self, script_file: str) -> str:
+        # The bundle script runs from its own script_dir. Tasks from another
+        # script_dir (another ensemble member) are called by absolute path.
+        task_dir, name = os.path.split(script_file)
+        if os.path.abspath(task_dir) == os.path.abspath(self.script_dir):
+            return name
+        return os.path.abspath(script_file)
 
     def add_task(self, script_file, depend_files) -> None:
         # Add tasks and dependencies
@@ -137,6 +147,8 @@ def predefined_bundles(
     # --- Create new bundles as needed ---
     for c in tasks:
         if c["subsection"] is not None:
+            if any(b.bundle_name == c["subsection"] for b in existing_bundles):
+                continue
             c["bundle"] = c["subsection"]
             c["scriptDir"] = script_dir
             bundle = Bundle(c)

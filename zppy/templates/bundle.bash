@@ -9,7 +9,7 @@ echo === {{ task }}  ===
 task={{ task }}
 taskStatusFile="${task%.*}.status"
 if [ ! -f ${taskStatusFile} ] || [ "`cat ${taskStatusFile}`" != "OK" ] ; then
-  ./{{ task }}
+  {% if task.startswith('/') %}{{ task }}{% else %}./{{ task }}{% endif %}
   if [ $? -ne 0 ]; then
     error=true
   fi
