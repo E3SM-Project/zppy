@@ -70,6 +70,15 @@ The Markdown image summary and the ``index.html`` tables use the same
 attention columns: ``Missing``, ``Needs review (excluding missing)``, and
 ``Total needing attention``. The last count includes missing images.
 
+A further ``New`` column counts images this run produced that the baseline does
+not have -- a new diagnostic, or an output that moved to a different filename
+(which is also ``Missing`` under its old name). Nothing can be compared with a
+new image, so it is **informational**: it is not part of ``Total needing
+attention`` and does not fail the image check. It is resolved by promoting a
+baseline that includes it. Each task's check directory lists them in
+``new_images.txt``, and its ``index.html`` page links to them under *Present in
+this run, absent from the baseline*.
+
 Where a run lives
 -----------------
 
@@ -675,7 +684,8 @@ for instance one promoted from a ``--task`` subset, or a task added to the cfg
 since -- and the report gives that reason. If the image checker itself finds
 no image list, or a list with no entries for a task, it reports that check as
 ``NO BASELINE`` in ``test_images_summary.md`` instead of failing, and the
-other checks still run. Set ``ZPPY_REQUIRE_BASELINES=1`` when running
+other checks still run. Every image such a task produced is listed as new, the
+same way a single new image in a task that has a baseline is. Set ``ZPPY_REQUIRE_BASELINES=1`` when running
 ``test_images.py`` to make a missing baseline a failure. A check that raises
 is recorded and fails the image check only after every other check has
 finished; its log is under ``images_logs/`` with the others.

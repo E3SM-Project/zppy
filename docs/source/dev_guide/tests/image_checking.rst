@@ -77,6 +77,14 @@ Alongside the existing outputs, each task's diff directory gets:
     The same information as raw numbers, one entry per image. Useful for
     re-examining thresholds without re-running the comparison.
 
+``new_images.txt``
+    Images this run produced that the baseline's image list does not name:
+    a new diagnostic, or an output that moved to another filename (the old
+    name is then also reported as ``MISSING``). There is nothing to compare
+    them against, so they get no severity, are not counted as needing review,
+    and do not fail the test. A task with no baseline at all lists every image
+    here. Written only when there is something to list.
+
 ``cosmetic_sample/<task>/image_diff_grid.pdf``
     The most-different images that were called cosmetic, so that verdict can
     be checked rather than trusted. Only the first twenty are rendered;

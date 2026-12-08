@@ -152,7 +152,9 @@ def test_non_plotting_task_gets_package_row_and_not_applicable_images(tmp_path) 
     assert "OK" in summary
     assert "2 failed jobs" in summary
     assert "20260901_000001 (2026-09-01); zppy@cccccccc" in summary
-    assert summary.count(">n/a</td>") == 32
+    # Each non-plotting check row has n/a image cells, and so does each
+    # package row, including the New column.
+    assert summary.count(">n/a</td>") == 36
     assert "Image check not applicable: no plotting tasks selected." in summary
     assert paths[-1] == str(tmp_path / "index.html")
 
@@ -595,3 +597,43 @@ def test_summary_shows_the_newest_rerun(tmp_path) -> None:
     assert os.path.join(rerun, "index.html") in written
     assert os.path.join(first, "index.html") not in written
     assert "clean" in open(written[-1]).read()
+
+
+def test_a_task_with_only_new_images_gets_a_page_and_a_summary_row(tmp_path) -> None:
+    from tests.cfg_suite.layout import run_layout
+
+    layout = run_layout(str(tmp_path), "tag")
+    case_dir = layout.www_case_dir("weekly_bundles", "v3.LR.historical_0051")
+    # A task the baseline has nothing for: the checker wrote only its new images.
+    diff_subdir = os.path.join(case_dir, "image_check_failures_bundles", "ilamb")
+    os.makedirs(diff_subdir)
+    with open(os.path.join(diff_subdir, "new_images.txt"), "w") as stream:
+        stream.write("ilamb/a.png\nilamb/b.png\n")
+
+    written = validate.write_viewers(layout, ["weekly_bundles"], tasks=["ilamb"])
+
+    task_page = os.path.join(diff_subdir, "index.html")
+    assert task_page in written
+    assert "absent from the baseline" in open(task_page).read()
+    summary = open(written[-1]).read()
+    # Shown as not compared, with its two new images, rather than "not checked".
+    assert "not compared" in summary
+    assert "<td class='num'>2</td>" in summary
+
+
+def test_new_images_do_not_make_a_check_need_review(tmp_path) -> None:
+    from tests.cfg_suite.layout import run_layout
+
+    layout = run_layout(str(tmp_path), "tag")
+    case_dir = layout.www_case_dir("weekly_bundles", "v3.LR.historical_0051")
+    diff_subdir = _scored_task(
+        case_dir, "image_check_failures_bundles", "ilamb", ["IDENTICAL"]
+    )
+    with open(os.path.join(diff_subdir, "new_images.txt"), "w") as stream:
+        stream.write("ilamb/new.png\n")
+
+    written = validate.write_viewers(layout, ["weekly_bundles"], tasks=["ilamb"])
+
+    summary = open(written[-1]).read()
+    assert "0 of 1 checks need review" in summary
+    assert "1 new image(s) are not in the baseline (informational)." in summary

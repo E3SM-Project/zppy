@@ -178,3 +178,37 @@ def test_reads_the_summary_the_image_checker_writes(
     assert "`e3sm_diags`" in report
     assert "comprehensive_v3_e3sm_diags" in report
     assert "comprehensive_v3_ilamb" not in report
+
+
+def test_new_images_never_make_a_check_a_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.integration import image_checker
+    from tests.integration.image_checker import Results
+
+    class Config:
+        def get(self, section: str, key: str) -> str:
+            return "/unrelated" if key == "base_path" else "https://example.invalid"
+
+    class FakeMachineInfo:
+        config = Config()
+
+    monkeypatch.setattr(image_checker, "MachineInfo", FakeMachineInfo)
+    clean_with_new_images = Results(
+        str(tmp_path / "diff"),
+        "ilamb",
+        2,
+        [],
+        [],
+        file_list_new=["ilamb/a.png", "ilamb/b.png"],
+    )
+    summary = tmp_path / "test_images_summary.md"
+    image_checker.construct_markdown_summary_table(
+        {"comprehensive_v3_ilamb": clean_with_new_images}, str(summary)
+    )
+
+    assert "| New |" in summary.read_text()
+    assert (
+        render_failing_image_summary(str(summary), ["ilamb"])
+        == "No failing image-check tests.\n"
+    )

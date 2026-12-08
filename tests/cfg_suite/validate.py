@@ -38,11 +38,16 @@ from tests.cfg_suite.viewer import (
     REVIEW_SUMMARY_FILENAME,
     SummaryRow,
     count_severities,
+    load_new_images,
     load_scores,
     write_summary,
     write_viewer,
 )
-from tests.integration.image_severity import REVIEWABLE_SEVERITIES, SEVERITY_ORDER
+from tests.integration.image_severity import (
+    NEW_IMAGES_FILENAME,
+    REVIEWABLE_SEVERITIES,
+    SEVERITY_ORDER,
+)
 from tests.integration.weekly_cfgs import (
     PLOTTING_TASKS,
     TASK_NAMES,
@@ -596,8 +601,11 @@ def write_viewers(
             scores = (
                 load_scores(diff_subdir) if diff_subdir and image_applicable else None
             )
+            new_images: List[str] = (
+                load_new_images(diff_subdir) if diff_subdir and image_applicable else []
+            )
             viewer_href: str = ""
-            if scores is not None:
+            if scores is not None or new_images:
                 path: str = write_viewer(
                     diff_subdir,
                     cfg,
@@ -622,7 +630,13 @@ def write_viewers(
                     .get(cfg, {})
                     .get(task, "not run"),
                     baseline=_baseline_label(baseline_entry),
-                    comparison_state=str(baseline_entry.get("state") or ""),
+                    # Nothing to compare against: the checker found no baseline
+                    # for the task, so only its new images were recorded.
+                    comparison_state=str(
+                        baseline_entry.get("state")
+                        or ("not-compared" if scores is None and new_images else "")
+                    ),
+                    new_images=len(new_images),
                 )
             )
 
@@ -684,10 +698,19 @@ def _latest_diff_subdirs(layout: RunLayout, cfg: str) -> Dict[str, str]:
     newest: Dict[str, tuple] = {}
     for attempt in attempts:
         for task in sorted(os.listdir(attempt)):
-            scores_path: str = os.path.join(attempt, task, "image_scores.json")
-            if not os.path.isfile(scores_path):
+            # A task with a baseline has scores; one without has only the list
+            # of images that are new. Either means the checker looked at it.
+            marker_paths: List[str] = [
+                path
+                for path in (
+                    os.path.join(attempt, task, "image_scores.json"),
+                    os.path.join(attempt, task, NEW_IMAGES_FILENAME),
+                )
+                if os.path.isfile(path)
+            ]
+            if not marker_paths:
                 continue
-            modified: float = os.path.getmtime(scores_path)
+            modified: float = max(os.path.getmtime(path) for path in marker_paths)
             if task not in newest or modified >= newest[task][0]:
                 newest[task] = (modified, os.path.join(attempt, task))
     return {task: path for task, (_, path) in newest.items()}

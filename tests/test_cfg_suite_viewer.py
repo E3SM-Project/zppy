@@ -335,8 +335,8 @@ def test_summary_rolls_packages_up_across_cfgs() -> None:
     # needing attention, and 15 images.
     assert (
         "<td class='num'>1</td><td class='num'>2</td><td class='num zero'>0</td>"
-        "<td class='num'>2</td><td class='num'>2</td><td class='num'>15</td>"
-        in package_table
+        "<td class='num'>2</td><td class='num'>2</td><td class='num zero'>0</td>"
+        "<td class='num'>15</td>" in package_table
     )
     assert "sev-MAJOR" in package_table
     assert "not checked" in package_table
@@ -444,3 +444,80 @@ def test_notable_marker_reaches_the_css_as_an_escape() -> None:
     page = viewer.render_viewer([_score("a", "MAJOR")], "cfg", "task")
     assert "content: ' \\2022'" in page
     assert "\x82" not in page
+
+
+def test_new_images_are_listed_apart_from_the_diffs() -> None:
+    page = viewer.render_viewer(
+        [_score("a", "MAJOR")],
+        "weekly_bundles",
+        "e3sm_diags",
+        diff_dir_name="..",
+        new_images=["e3sm_diags/set/new_plot.png"],
+        actual_root="../..",
+    )
+
+    section = page[page.index("Present in this run, absent from the baseline") :]
+    # Linked to the image itself, which sits in the cfg's image directory.
+    assert "href='../../e3sm_diags/set/new_plot.png'" in section
+    assert "do not count as needing review" in section
+    # Not part of the filterable grid of diffs.
+    assert page.index("<figure") < page.index("id='new-images'")
+    assert "1 more are new in this run" in page
+    assert "New (not a failure): <b>1</b>" in page
+
+
+def test_a_page_without_new_images_has_no_new_section() -> None:
+    page = viewer.render_viewer([_score("a", "MAJOR")], "cfg", "task", "..")
+    assert "absent from the baseline" not in page
+    assert "New (not a failure): <b>0</b>" in page
+
+
+def test_a_task_with_no_baseline_gets_a_page_listing_its_images(tmp_path) -> None:
+    diff_dir = tmp_path / "livvkit"
+    diff_dir.mkdir()
+    (diff_dir / "new_images.txt").write_text("livvkit/a.png\nlivvkit/b.png\n")
+
+    path = viewer.write_viewer(str(diff_dir), "weekly_comprehensive_v3", "livvkit")
+
+    page = open(path).read()
+    assert "Nothing was compared: the baseline has no images for this task." in page
+    assert "No image needs review" not in page
+    assert "href='../../livvkit/a.png'" in page
+    assert "href='../../livvkit/b.png'" in page
+
+
+def test_nothing_is_written_without_scores_or_new_images(tmp_path) -> None:
+    assert viewer.write_viewer(str(tmp_path), "cfg", "task") == ""
+    assert viewer.load_new_images(str(tmp_path)) == []
+
+
+def test_the_run_summary_counts_new_images_without_calling_them_failures() -> None:
+    rows = [
+        _row(
+            "e3sm_diags", "e3sm_diags", "weekly_bundles", {"IDENTICAL": 5}, new_images=3
+        ),
+        _row("ILAMB", "ilamb", "weekly_bundles", {"IDENTICAL": 2}),
+    ]
+
+    page = viewer.render_summary(rows, "tag")
+
+    assert "0 of 2 checks need review" in page
+    assert "3 new image(s) are not in the baseline (informational)." in page
+    package_table = page[page.index("By package") : page.index("By check")]
+    check_table = page[page.index("By check") :]
+    for table in (package_table, check_table):
+        assert "<th class='num'>New</th>" in table
+    # e3sm_diags: total needing attention 0, then 3 new, then 5 images.
+    assert (
+        "<td class='num zero'>0</td><td class='num'>3</td><td class='num'>5</td>"
+        in package_table
+    )
+    assert "<td class='num'>3</td>" in check_table
+
+
+def test_an_unchecked_row_still_shows_its_new_images() -> None:
+    # No scores were recorded, but the checker did list what it found.
+    row = _row("LIVVkit", "livvkit", "weekly_bundles", {}, new_images=7)
+    page = viewer.render_summary([row], "tag")
+    check_table = page[page.index("By check") :]
+    assert "<td class='num'>7</td>" in check_table

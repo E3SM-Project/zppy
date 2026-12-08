@@ -108,6 +108,13 @@ IMAGE_REVIEW_COLUMNS: Tuple[str, str, str] = (
     "Total needing attention",
 )
 
+# Images this run produced that the baseline does not have. They are shown but
+# are not a failure, and are not part of "Total needing attention": the usual
+# fix is to promote a new baseline, not to change code.
+NEW_IMAGES_COLUMN: str = "New"
+# Where the checker lists them, beside missing_images.txt.
+NEW_IMAGES_FILENAME: str = "new_images.txt"
+
 
 def missing_image_count(severity_counts: Dict[str, int]) -> int:
     """Return missing expected images."""

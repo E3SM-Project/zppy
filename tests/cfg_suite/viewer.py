@@ -23,6 +23,8 @@ from typing import Any, Dict, List, Optional, Sequence
 from tests.cfg_suite.envdiff import EnvironmentDiff
 from tests.integration.image_severity import (
     IMAGE_REVIEW_COLUMNS,
+    NEW_IMAGES_COLUMN,
+    NEW_IMAGES_FILENAME,
     REVIEWABLE_SEVERITIES,
     SEVERITY_ORDER,
     missing_image_count,
@@ -121,6 +123,9 @@ table.summary tfoot td { font-weight: 600; background: var(--card); }
 .result-clean { background: #1e7a3d; color: #fff; border-color: #1e7a3d; }
 .result-failed { background: #b3261e; color: #fff; border-color: #b3261e; }
 .result-unchecked { color: var(--muted); }
+.new-images { margin: 24px 0; }
+.new-images ul { columns: 2 420px; margin: 8px 0; padding-left: 20px; font-size: 12px; }
+.new-images li { word-break: break-all; break-inside: avoid; }
 """
 
 _SCRIPT: str = """
@@ -161,6 +166,8 @@ def render_viewer(
     environment_diffs: List[EnvironmentDiff] | None = None,
     environment_note: str = "",
     summary_href: str = "",
+    new_images: Sequence[str] = (),
+    actual_root: str = "",
 ) -> str:
     """Render the review page for one task's image comparisons.
 
@@ -169,6 +176,11 @@ def render_viewer(
     because they decide how to read them: a plot that changed because a
     dependency moved is a different finding from one that changed because zppy
     did.
+
+    ``new_images`` are images this run produced that the baseline lacks. They
+    have nothing to be compared with, so they are listed apart from the diffs,
+    with links to the images themselves under ``actual_root``. They are
+    informational: they do not count as needing review.
     """
     reviewable: List[Dict[str, Any]] = [
         entry for entry in scores if str(entry.get("severity")) in REVIEWABLE_SEVERITIES
@@ -201,12 +213,10 @@ def render_viewer(
             else ""
         ),
         f"<h1>{html.escape(task)} <span class='sub'>{html.escape(cfg)}</span></h1>",
-        f"<div class='sub'>{len(reviewable)} of {len(scores)} images need review."
-        " Images that are identical or look cosmetic are counted below but not"
-        " shown.</div>",
+        _render_description(len(reviewable), len(scores), len(new_images)),
         "</header>",
         _render_environment(environment_diffs or [], environment_note),
-        _render_counts(counts),
+        _render_counts(counts, len(new_images)),
     ]
 
     if reviewable:
@@ -214,14 +224,55 @@ def render_viewer(
         parts.extend(_render_figure(entry, diff_dir_name) for entry in reviewable)
         parts.append("<p id='empty' hidden>Nothing matches these filters.</p>")
         parts.append(f"<script>{_SCRIPT}</script>")
-    else:
+    elif scores:
         parts.append(
             "<p id='empty'>No image needs review. Every comparison was"
             " identical or looked cosmetic.</p>"
         )
 
+    parts.append(_render_new_images(new_images, actual_root))
     parts.append("</body></html>")
-    return "\n".join(parts)
+    return "\n".join(part for part in parts if part)
+
+
+def _render_description(reviewable: int, compared: int, new: int) -> str:
+    """Say what the page shows, including when nothing was compared."""
+    if compared:
+        text: str = (
+            f"{reviewable} of {compared} images need review. Images that are"
+            " identical or look cosmetic are counted below but not shown."
+        )
+    elif new:
+        text = (
+            "Nothing was compared: the baseline has no images for this task."
+            " Every image this run produced is listed below."
+        )
+    else:
+        text = "No images were compared."
+    if compared and new:
+        text += f" {new} more are new in this run, listed at the end."
+    return f"<div class='sub'>{html.escape(text)}</div>"
+
+
+def _render_new_images(new_images: Sequence[str], actual_root: str) -> str:
+    """List images present in this run but absent from the baseline."""
+    if not new_images:
+        return ""
+    prefix: str = f"{actual_root}/" if actual_root else ""
+    items: str = "".join(
+        f"<li><a href='{html.escape(prefix + name)}'>{html.escape(name)}</a></li>"
+        for name in new_images
+    )
+    return (
+        "<section class='new-images' id='new-images'>"
+        "<h2>Present in this run, absent from the baseline</h2>"
+        f"<p class='sub'>{len(new_images)} image(s). There is nothing to diff them"
+        " against, so they are not part of the grid above and do not count as"
+        " needing review. If they are expected, promote this run to add them to"
+        " the baseline. An image that moved to a new filename is listed here and"
+        " as missing.</p>"
+        f"<ul>{items}</ul></section>"
+    )
 
 
 def count_severities(scores: Sequence[Dict[str, Any]]) -> Dict[str, int]:
@@ -234,7 +285,7 @@ def count_severities(scores: Sequence[Dict[str, Any]]) -> Dict[str, int]:
     return counts
 
 
-def _render_counts(counts: Dict[str, int]) -> str:
+def _render_counts(counts: Dict[str, int], new: int = 0) -> str:
     """Render the severity tally, including severities that did not occur."""
     items: List[str] = []
     for severity in reversed(SEVERITY_ORDER):
@@ -242,6 +293,9 @@ def _render_counts(counts: Dict[str, int]) -> str:
         items.append(
             f"<li>{html.escape(severity)}{note}: <b>{counts.get(severity, 0)}</b></li>"
         )
+    items.append(
+        f"<li>{html.escape(NEW_IMAGES_COLUMN)} (not a failure): <b>{new}</b></li>"
+    )
     return "<ul class='counts'>" + "".join(items) + "</ul>"
 
 
@@ -333,13 +387,17 @@ def write_viewer(
 ) -> str:
     """Render and write the viewer for one task's diff directory.
 
-    Returns the viewer's path, or an empty string when there are no scores to
-    render -- a run that produced no comparisons should not leave a misleading
-    empty page behind.
+    Returns the viewer's path, or an empty string when there is nothing to
+    render -- a run that produced no comparisons and no new images should not
+    leave a misleading empty page behind. A task with no baseline has no scores
+    but does have new images, and gets a page listing them.
     """
     scores = load_scores(diff_subdir)
+    new_images: List[str] = load_new_images(diff_subdir)
     if scores is None:
-        return ""
+        if not new_images:
+            return ""
+        scores = []
 
     path: str = os.path.join(diff_subdir, VIEWER_FILENAME)
     _write_page(
@@ -355,6 +413,10 @@ def write_viewer(
             environment_diffs=environment_diffs,
             environment_note=environment_note,
             summary_href=summary_href,
+            new_images=new_images,
+            # The images themselves sit in the cfg's image directory, which is
+            # the parent of the cfg's diff directory.
+            actual_root="../..",
         ),
     )
     logger.info("Wrote image diff viewer: %s", path)
@@ -367,6 +429,10 @@ def load_scores(diff_subdir: str) -> Optional[List[Dict[str, Any]]]:
     try:
         with open(scores_path, encoding="utf-8") as stream:
             scores = json.load(stream)
+    except FileNotFoundError:
+        # A task with no baseline has no scores, by design.
+        logger.debug("No %s", scores_path)
+        return None
     except (OSError, json.JSONDecodeError) as error:
         logger.warning("Could not read %s: %s", scores_path, error)
         return None
@@ -374,6 +440,19 @@ def load_scores(diff_subdir: str) -> Optional[List[Dict[str, Any]]]:
         logger.warning("Unexpected contents in %s", scores_path)
         return None
     return [entry for entry in scores if isinstance(entry, dict)]
+
+
+def load_new_images(diff_subdir: str) -> List[str]:
+    """Read a task's ``new_images.txt``; an absent file means nothing is new."""
+    path: str = os.path.join(diff_subdir, NEW_IMAGES_FILENAME)
+    try:
+        with open(path, encoding="utf-8") as stream:
+            return [line.strip() for line in stream if line.strip()]
+    except FileNotFoundError:
+        return []
+    except OSError as error:
+        logger.warning("Could not read %s: %s", path, error)
+        return []
 
 
 def _write_page(path: str, content: str) -> None:
@@ -409,6 +488,9 @@ class SummaryRow:
     task_status: str = ""
     baseline: str = ""
     comparison_state: str = ""
+    # Images this run produced that the baseline lacks. Informational: they are
+    # not in ``counts`` and never count as needing attention.
+    new_images: int = 0
 
     @property
     def checked(self) -> bool:
@@ -465,6 +547,11 @@ def render_summary(
         )
         if unchecked:
             headline += f" {len(unchecked)} recorded no comparison."
+        new_total: int = sum(row.new_images for row in image_rows)
+        if new_total:
+            headline += (
+                f" {new_total} new image(s) are not in the baseline" " (informational)."
+            )
     else:
         headline = "Image check not applicable: no plotting tasks selected."
     baseline_text: str = (
@@ -522,11 +609,12 @@ def _render_package_table(rows: Sequence[SummaryRow]) -> str:
                 + _num(missing_image_count(counts))
                 + _num(needs_review_count(counts))
                 + _num(total_needing_attention_count(counts))
+                + _num(sum(row.new_images for row in image_rows))
                 + _num(sum(counts.values()))
             )
         else:
             result = _task_result_badge([row.task_status for row in group])
-            image_cells = "".join("<td class='num zero'>n/a</td>" for _ in range(6))
+            image_cells = "".join("<td class='num zero'>n/a</td>" for _ in range(7))
         body.append(
             "<tr>"
             f"<td><b><a href='#{_package_anchor(package)}'>"
@@ -541,7 +629,8 @@ def _render_package_table(rows: Sequence[SummaryRow]) -> str:
         "<th>Package</th><th>Tested at</th><th>Tasks</th><th>Result</th>"
         "<th class='num'>Checks needing review</th><th class='num'>Checks</th>"
         + "".join(
-            f"<th class='num'>{html.escape(name)}</th>" for name in IMAGE_REVIEW_COLUMNS
+            f"<th class='num'>{html.escape(name)}</th>"
+            for name in (*IMAGE_REVIEW_COLUMNS, NEW_IMAGES_COLUMN)
         )
         + "<th class='num'>Images</th>"
         + "</tr></thead><tbody>"
@@ -557,7 +646,8 @@ def _render_check_table(rows: Sequence[SummaryRow]) -> str:
     header: str = (
         "<tr><th>Package</th><th>Task</th><th>Cfg</th><th>Baseline</th><th>Result</th>"
         + "".join(
-            f"<th class='num'>{html.escape(name)}</th>" for name in IMAGE_REVIEW_COLUMNS
+            f"<th class='num'>{html.escape(name)}</th>"
+            for name in (*IMAGE_REVIEW_COLUMNS, NEW_IMAGES_COLUMN)
         )
         + "".join(f"<th class='num'>{html.escape(s)}</th>" for s in severities)
         + "<th class='num'>Cosmetic</th><th class='num'>Total</th></tr>"
@@ -622,6 +712,7 @@ def _render_check_table(rows: Sequence[SummaryRow]) -> str:
             f"<td>{html.escape(row.baseline) or '—'}</td>"
             f"<td>{result}</td>"
             + attention_cells
+            + _new_images_cell(row)
             + cells
             + (
                 _num(row.total - row.reviewable) + _num(row.total)
@@ -642,6 +733,7 @@ def _render_check_table(rows: Sequence[SummaryRow]) -> str:
         + _num(missing_image_count(totals))
         + _num(needs_review_count(totals))
         + _num(total_needing_attention_count(totals))
+        + _num(sum(row.new_images for row in rows if row.image_applicable))
         + "".join(_num(totals.get(s, 0)) for s in severities)
         + _num(sum(totals.values()) - reviewable_total)
         + _num(sum(totals.values()))
@@ -654,11 +746,23 @@ def _render_check_table(rows: Sequence[SummaryRow]) -> str:
     )
 
 
+def _new_images_cell(row: SummaryRow) -> str:
+    """The count of images this run produced that the baseline lacks."""
+    if not row.image_applicable:
+        return "<td class='num zero'>n/a</td>"
+    if not row.checked and not row.new_images:
+        return "<td class='num zero'>\u2014</td>"
+    return _num(row.new_images)
+
+
 def _image_review_legend() -> str:
     return (
         "<p class='sub legend'>Missing: expected image was not produced. "
         "Needs review excludes missing images. Total needing attention includes "
-        "both missing images and other reviewable differences.</p>"
+        "both missing images and other reviewable differences. "
+        "New: this run produced an image the baseline does not have. It is "
+        "informational, not counted as needing attention, and is resolved by "
+        "promoting a baseline that includes it.</p>"
     )
 
 

@@ -3,7 +3,7 @@ import os
 import shutil
 import textwrap
 from math import ceil
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Set
 
 import matplotlib.backends.backend_pdf
 import matplotlib.image as mpimg
@@ -20,6 +20,10 @@ from tests.integration.image_severity import Comparison
 # and the most-different ones are the informative sample: if the worst of them
 # is cosmetic, the milder ones are too.
 COSMETIC_SAMPLE_SIZE = 20
+
+# A check's own output lives beside the images it checked, in directories named
+# for this. They are never images the run produced.
+DIFF_DIR_MARKER = "image_check_failures"
 
 
 # Classes #####################################################################
@@ -41,6 +45,7 @@ class Results(object):
         file_list_mismatched: List[str],
         comparisons: Optional[List[Comparison]] = None,
         baseline_missing: bool = False,
+        file_list_new: Optional[List[str]] = None,
     ):
         # With no baseline nothing was compared, and image_count_total is the
         # number of images this run produced -- which may legitimately be 0.
@@ -60,6 +65,10 @@ class Results(object):
                 image_count_total - len(file_list_missing) - len(file_list_mismatched)
             )
         self.file_list_missing = sorted(file_list_missing)
+        # Produced by this run but absent from the baseline. Informational: not
+        # counted as missing, mismatched or incorrect.
+        self.file_list_new: List[str] = sorted(file_list_new or [])
+        self.image_count_new = len(self.file_list_new)
         # Worst first, so a reviewer can work down the list and stop once the
         # remaining differences are clearly cosmetic.
         self.comparisons: List[Comparison] = comparisons or []
@@ -180,12 +189,17 @@ def set_up_and_run_image_checker(
 
 def check_images(parameters: Parameters, prefix: str):
     test_results = _check_mismatched_images(parameters, prefix)
-    if test_results.baseline_missing:
-        # Nothing was compared, so there are no reports, samples or grids to make.
-        return test_results
     diff_subdir = f"{parameters.diff_dir}/{prefix}"
     if not os.path.exists(diff_subdir):
         os.makedirs(diff_subdir, exist_ok=True)
+    # Everything this run produced that the baseline lacks. For a task with no
+    # baseline that is every image, so "whole task is new" reads the same as
+    # "some images are new".
+    _write_new_images(diff_subdir, test_results)
+    if test_results.baseline_missing:
+        # Nothing was compared, so there are no reports, samples or grids to make.
+        _chmod_recursive(parameters.diff_dir, 0o755)
+        return test_results
     # Write missing and mismatched images to files
     missing_images_file = f"{diff_subdir}/missing_images.txt"
     if os.path.exists(missing_images_file):
@@ -345,16 +359,33 @@ def construct_markdown_summary_table(
             "| Test name | Total images | Correct images | Identical |"
             f" Cosmetic only | {image_severity.IMAGE_REVIEW_COLUMNS[0]} | "
             f"{image_severity.IMAGE_REVIEW_COLUMNS[1]} | "
-            f"{image_severity.IMAGE_REVIEW_COLUMNS[2]} | Severity | \n"
+            f"{image_severity.IMAGE_REVIEW_COLUMNS[2]} | "
+            f"{image_severity.NEW_IMAGES_COLUMN} | Severity | \n"
         )
-        f.write("| --- | --- | --- | --- | --- | --- | --- | --- | --- | \n")
+        f.write("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | \n")
         for test_name, test_results in test_results_dict.items():
+            diff_subdir = f"{test_results.diff_dir}/{test_results.prefix}"
+            web_link = ""
+            if test_results.diff_dir.startswith(web_portal_base_path):
+                web_subdir = test_results.diff_dir.removeprefix(web_portal_base_path)
+                web_link = f"{web_portal_base_url}/{web_subdir}/{test_results.prefix}"
+            new_str = f"{test_results.image_count_new}"
+            if (
+                web_link
+                and test_results.image_count_new > 0
+                and os.path.exists(
+                    f"{diff_subdir}/{image_severity.NEW_IMAGES_FILENAME}"
+                )
+            ):
+                new_str += f" ([list]({web_link}/{image_severity.NEW_IMAGES_FILENAME}))"
             if test_results.baseline_missing:
                 # Nothing was compared. "Total images" is the number of images
-                # this run produced, i.e. how many a promotion would baseline.
+                # this run produced, i.e. how many a promotion would baseline,
+                # and every one of them is new.
                 f.write(
                     f"| {test_name} | {test_results.image_count_total}"
-                    " | n/a | n/a | n/a | n/a | n/a | n/a | **NO BASELINE** | \n"
+                    f" | n/a | n/a | n/a | n/a | n/a | n/a | {new_str}"
+                    " | **NO BASELINE** | \n"
                 )
                 continue
             counts = test_results.severity_counts
@@ -366,12 +397,6 @@ def construct_markdown_summary_table(
 
             # test_results.diff_dir starts with the file path that is displayed on the web server.
             # That is, it starts with the web_portal_base_path
-
-            web_link = ""
-            diff_subdir = f"{test_results.diff_dir}/{test_results.prefix}"
-            if test_results.diff_dir.startswith(web_portal_base_path):
-                web_subdir = test_results.diff_dir.removeprefix(web_portal_base_path)
-                web_link = f"{web_portal_base_url}/{web_subdir}/{test_results.prefix}"
             if web_link:
                 has_missing: bool = missing > 0
                 if has_missing:
@@ -421,12 +446,16 @@ def construct_markdown_summary_table(
                 f" | {cosmetic_str}"
                 f" | {missing_str} | {mismatched_str}"
                 f" | {total_attention}"
+                f" | {new_str}"
                 f" | {test_results.severity_summary()} | \n"
             )
         f.write(
             "\nLegend: Missing means an expected image was not produced. "
             "Needs review excludes missing images. Total needing attention "
-            "includes missing images and other reviewable differences.\n"
+            "includes missing images and other reviewable differences. "
+            "New means this run produced an image the baseline does not have; "
+            "it is informational, is not counted as needing attention, and is "
+            "resolved by promoting a baseline that includes it.\n"
         )
     print(f"Copy the output of {output_file_path} to a Pull Request comment")
 
@@ -434,15 +463,41 @@ def construct_markdown_summary_table(
 # Helper functions ############################################################
 
 
-def _count_actual_images(parameters: Parameters, prefix: str) -> int:
-    """Count the PNGs this run produced for one task."""
+def _write_new_images(diff_subdir: str, test_results: Results) -> None:
+    """List the images this run produced that the baseline does not have."""
+    new_images_file = f"{diff_subdir}/{image_severity.NEW_IMAGES_FILENAME}"
+    # A rerun must not leave an earlier attempt's list behind.
+    if os.path.exists(new_images_file):
+        os.remove(new_images_file)
+    if not test_results.file_list_new:
+        return
+    with open(new_images_file, "w", encoding="utf-8") as f:
+        for new_image in test_results.file_list_new:
+            f.write(f"{new_image}\n")
+
+
+def _list_actual_images(parameters: Parameters, prefix: str) -> List[str]:
+    """List the PNGs this run produced for one task, named like the baseline's.
+
+    Names are relative to the cfg's image directory (``<task>/...``), as the
+    baseline image list's are. A previous check's own output is not an image
+    this run produced, so diff directories are skipped.
+    """
     root = os.path.join(parameters.actual_images_dir, prefix)
-    return sum(
-        1
-        for _, _, files in os.walk(root)
-        for file_name in files
-        if file_name.endswith(".png")
-    )
+    names: List[str] = []
+    for directory, subdirectories, file_names in os.walk(root):
+        subdirectories[:] = [
+            name for name in subdirectories if DIFF_DIR_MARKER not in name
+        ]
+        for file_name in file_names:
+            if file_name.endswith(".png"):
+                names.append(
+                    os.path.relpath(
+                        os.path.join(directory, file_name),
+                        parameters.actual_images_dir,
+                    )
+                )
+    return sorted(names)
 
 
 def _no_baseline_results(parameters: Parameters, prefix: str, reason: str) -> Results:
@@ -453,13 +508,16 @@ def _no_baseline_results(parameters: Parameters, prefix: str, reason: str) -> Re
         "task's images (python -m tests.cfg_suite.promote ... --cfg <cfg> "
         "--task <task>) to create a baseline."
     )
+    # With no baseline, every image this run produced is new.
+    actual_images = _list_actual_images(parameters, prefix)
     return Results(
         parameters.diff_dir,
         prefix,
-        _count_actual_images(parameters, prefix),
+        len(actual_images),
         [],
         [],
         baseline_missing=True,
+        file_list_new=actual_images,
     )
 
 
@@ -484,6 +542,7 @@ def _check_mismatched_images(
     os.makedirs(parameters.diff_dir, exist_ok=True)
 
     counter = 0
+    baseline_names: Set[str] = set()
     print(f"Opening expected images file {parameters.expected_images_list}")
     with open(parameters.expected_images_list, encoding="utf-8") as f:
         print(f"Reading expected images file {parameters.expected_images_list}")
@@ -491,6 +550,7 @@ def _check_mismatched_images(
             image_name = line.strip("./").strip("\n")
             if image_name.startswith(f"{prefix}/"):
                 counter += 1
+                baseline_names.add(image_name)
                 if counter % 250 == 0:
                     print("On line #", counter)
                 path_to_actual_png = os.path.join(
@@ -530,9 +590,19 @@ def _check_mismatched_images(
             for i in mismatched_images:
                 print(i)
 
+    # Images this run produced that the baseline does not list: a new
+    # diagnostic, or an output that moved to another filename (which also shows
+    # up as missing). Nothing to compare them against, so they are informational.
+    new_images: List[str] = [
+        name
+        for name in _list_actual_images(parameters, prefix)
+        if name not in baseline_names
+    ]
+
     # Count summary
     print(f"Total: {counter}")
     print(f"Number of missing images: {len(missing_images)}")
+    print(f"Number of new images (not in the baseline): {len(new_images)}")
     print(f"Number of images needing review: {len(mismatched_images)}")
     print(
         f"Number of correct images: {counter - len(missing_images) - len(mismatched_images)}"
@@ -544,6 +614,7 @@ def _check_mismatched_images(
         missing_images,
         mismatched_images,
         comparisons,
+        file_list_new=new_images,
     )
 
     # Make diff_dir readable.

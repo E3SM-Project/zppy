@@ -319,6 +319,17 @@ feeds it that function's real output, so a renamed column fails in CI rather
 than silently emptying the section. An unreadable summary file just leaves the
 two tables out.
 
+The image checker only ever walked the baseline's image list, so an image the
+baseline did not name was invisible. ``_check_mismatched_images`` now also
+walks the task's images in this run and takes the set difference, giving
+``Results.file_list_new`` and ``new_images.txt``. This is deliberately not a
+severity: ``image_scores.json``, ``count_severities`` and "Total needing
+attention" know nothing about it, so a new image cannot fail a check by
+accident. A task with no baseline goes through the same path, with every image
+new, so "the whole task is new" and "one image is new" read the same. The
+viewer reads ``new_images.txt`` for the ``New`` column and the page section,
+and counts a task that has only that file as *not compared*.
+
 A self-contained viewer for image diffs
 ==========================================
 

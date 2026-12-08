@@ -225,6 +225,19 @@ def test_images():
             + "\n  Nothing was compared for these. Promote a reviewed run that"
             " includes them to create one."
         )
+    new_image_counts = {
+        key: tr.image_count_new
+        for key, tr in ordered_results_dict.items()
+        if tr.image_count_new and not tr.baseline_missing
+    }
+    if new_image_counts:
+        # Informational only: nothing to compare them against, and the usual
+        # fix is to promote a baseline that includes them.
+        print(
+            "\nℹ Images this run produced that the baseline lacks (not a failure): "
+            + ", ".join(f"{key} ({count})" for key, count in new_image_counts.items())
+            + "\n  See new_images.txt in each task's check directory."
+        )
     if worker_errors:
         print(
             "\n✗ Some tests raised exceptions: "
