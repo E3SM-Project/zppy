@@ -114,7 +114,10 @@ class MachineProfile:
 MACHINE_PROFILES: Dict[str, MachineProfile] = {
     "chrysalis": MachineProfile(
         name="chrysalis",
-        scratch_template="/lcrc/globalscratch/{username}",
+        # E3SM's per-user scratch on Chrysalis; /lcrc/globalscratch no longer
+        # exists there. It may not exist yet for a given user, so a run creates
+        # it.
+        scratch_template="/lcrc/group/e3sm/{username}/scratch/chrys",
         unified_env_cmd=(
             "source /lcrc/soft/climate/e3sm-unified/"
             "load_latest_e3sm_unified_chrysalis.sh"
@@ -209,7 +212,8 @@ REPO_SPECS: Tuple[RepoSpec, ...] = (
     ),
     RepoSpec(
         name="mpas_analysis",
-        default_branch="develop",
+        # MPAS-Analysis retired its develop branch; main is the default.
+        default_branch="main",
         conda_dir="none",
         tasks=("mpas_analysis",),
         directory="MPAS-Analysis",

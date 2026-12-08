@@ -107,9 +107,13 @@ and are worthless once a run is validated, so they go to your scratch space:
 
 .. code-block:: text
 
-    /lcrc/globalscratch/$USER/zppy_complete_run/<tag>/
+    /lcrc/group/e3sm/$USER/scratch/chrys/zppy_complete_run/<tag>/
       output/                      zppy post/scripts output
       worktrees/<repo>/            detached checkouts
+
+The directory is created if it does not exist. If it cannot be created, the run
+stops and asks you to pass ``--scratch-root`` (or ``scratch_root`` in the INI
+file) pointing at a directory you can write to.
 
 Validation copies out everything a baseline needs from it (the bash and
 settings baselines, the bundle scripts), so scratch purges never damage a
@@ -171,7 +175,7 @@ Review each commit log and note commits made since that date:
 
 * For the ``e3sm_to_cmip`` task: `e3sm_to_cmip <https://github.com/E3SM-Project/e3sm_to_cmip/commits/master>`_
 * For the ``e3sm_diags`` task: `e3sm_diags <https://github.com/E3SM-Project/e3sm_diags/commits/main>`_
-* For the ``mpas_analysis`` task: `MPAS-Analysis <https://github.com/MPAS-Dev/MPAS-Analysis/commits/develop/>`_
+* For the ``mpas_analysis`` task: `MPAS-Analysis <https://github.com/MPAS-Dev/MPAS-Analysis/commits/main/>`_
 * For the ``global_time_series`` and ``pcmdi_diags`` tasks: `zppy-interfaces <https://github.com/E3SM-Project/zppy-interfaces/commits/main>`_
 * For ``zppy`` itself: `zppy <https://github.com/E3SM-Project/zppy/commits/main>`_
 
@@ -507,7 +511,7 @@ cancelled one. To dig further:
 .. code-block:: bash
 
     # Job output is on scratch; the report prints the exact path.
-    cd /lcrc/globalscratch/$USER/zppy_complete_run/<tag>/output/zppy_<cfg>_output/run/<case>/post/scripts
+    cd /lcrc/group/e3sm/$USER/scratch/chrys/zppy_complete_run/<tag>/output/zppy_<cfg>_output/run/<case>/post/scripts
     grep -v "OK" *status                       # Which jobs failed.
     tail ${job_that_failed}.o${job_id}         # Why.
     grep -i error ${job_that_failed}.o${job_id}
@@ -574,6 +578,37 @@ ordinary login-node crontab.
 Set ``WEEK_PARITY`` to ``even`` or ``odd`` in the controller environment file to
 gate the weekly schedule down to biweekly; standard cron cannot express "every
 second Monday" across month boundaries on its own.
+
+Seeding the first baseline
+==========================
+
+On a machine with no promoted run, or when moving over from the expected results
+the previous test framework kept in ``zppy_test_resources``, there is nothing
+for ``baselines/latest-main`` to point at, so every cfg/task is ``not compared``
+and the image check is skipped. ``seed_baseline`` builds a run directory from
+those older expected results and points the baseline at it:
+
+.. code-block:: bash
+
+    python -m tests.cfg_suite.seed_baseline --machine chrysalis \
+        --source /lcrc/group/e3sm/public_html/zppy_test_resources_previous/expected_results_for_unified_1.14.0 \
+        --date 2026-11-17
+
+``--date`` is when those expected results were produced; it names the run
+``legacy_20261117`` and is recorded as its creation time. ``--shared-root``
+defaults to the machine's, as for a run.
+
+Point ``--source`` at a frozen copy, not at a directory the old update scripts
+still overwrite. By default the seeded run *links* to ``--source``, so deleting
+``--source`` deletes the baseline; ``--copy`` makes an independent copy
+instead, at the cost of the disk space. It expects ``expected_<name>/``
+directories, ``image_list_expected_<name>.txt`` files and the settings
+baselines (``expected_bash_files``, ``expected_bundles``, ...). A cfg with no
+expected results in ``--source`` is left out, and is then ``not compared``.
+
+It never touches an existing baseline: if ``latest-main`` already exists, pass
+``--replace-link`` to repoint it. The previous run is left in place, as with
+``promote``.
 
 Promoting a baseline
 ====================

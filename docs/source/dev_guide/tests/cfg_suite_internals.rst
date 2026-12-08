@@ -362,6 +362,17 @@ and it is meant to follow reading the diff viewer, not replace it.
 Release snapshots (``--channel unified_1.13.0``) are handled the same way:
 another named pointer, not another copy of the run.
 
+:mod:`tests.cfg_suite.seed_baseline` makes the first such run when there is no
+earlier run to promote: it assembles a run directory (``www`` case directories,
+``image_lists``, ``settings``, ``env_descriptions`` and a ``manifest.json``)
+from older ``zppy_test_resources`` expected results, then points a channel at it
+the same atomic way. It writes ``"tasks": []``, which tells
+``_record_baseline`` not to second-guess which tasks the baseline covers, since
+older results did not record that. By default its run links to the source
+directory, so the baseline is only as durable as that directory -- the same
+property every promoted run has -- and ``--copy`` removes the dependency.
+It refuses to repoint an existing channel unless asked to.
+
 Pruning (``promote.py prune``) deletes run directories that no channel
 currently points at, oldest first, and reports what it would delete before
 ``--delete`` makes it permanent -- consistent with every run directory being

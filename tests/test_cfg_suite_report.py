@@ -588,14 +588,16 @@ def test_environment_note_survives_into_json(paths) -> None:
 
 def test_failed_jobs_point_at_their_logs_on_scratch(paths) -> None:
     status = _passing_status()
-    status["output_dir"] = "/lcrc/globalscratch/me/zppy_complete_run/tag/output"
+    status["output_dir"] = (
+        "/lcrc/group/e3sm/me/scratch/chrys/zppy_complete_run/tag/output"
+    )
     status["status_sweep"] = {
         "passed": False,
         "failure_count": 1,
         "failures_by_cfg": {"weekly_bundles": ["climo.status: ERROR"]},
     }
     markdown = report_module.render_markdown(report_module.render_report(status, paths))
-    assert "/lcrc/globalscratch/me/zppy_complete_run/tag/output" in markdown
+    assert "/lcrc/group/e3sm/me/scratch/chrys/zppy_complete_run/tag/output" in markdown
     assert "scratch" in markdown
 
 

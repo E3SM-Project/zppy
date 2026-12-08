@@ -223,8 +223,8 @@ Layout (see `tests/cfg_suite/layout.py`, the single source of truth):
 `SUITE_ROOT_DIRNAME` in `tests/cfg_suite/params.py` keeps the existing
 `zppy_complete_run` shared and scratch root names stable for prior runs.
 
-Intermediate data goes to per-user scratch (`/lcrc/globalscratch/$USER` on
-Chrysalis) because it is large and worthless after validation. Anything a
+Intermediate data goes to per-user scratch (`/lcrc/group/e3sm/$USER/scratch/chrys` on
+Chrysalis, created if missing) because it is large and worthless after validation. Anything a
 baseline needs from it must be copied into the run directory during
 `validate`; never make a baseline or a later run read from scratch, which is
 purged. The integration tests find a run's locations through

@@ -226,6 +226,28 @@ def main(argv: Sequence[str] | None = None) -> int:
     return run_cfg_suite(run)
 
 
+def ensure_scratch_dir(scratch_dir: str) -> None:
+    """Create a run's scratch directory, and any missing parents.
+
+    A user's scratch space may not exist yet, and failing later with a bare
+    ``[Errno 2]`` says nothing about what to do.
+
+    Raises
+    ------
+    ValueError
+        If the directory cannot be created, for instance because a parent is
+        not writable.
+    """
+    try:
+        os.makedirs(scratch_dir, exist_ok=True)
+    except OSError as error:
+        raise ValueError(
+            f"Cannot create the scratch directory {scratch_dir} ({error}). "
+            "Pass --scratch-root (or scratch_root in the config file) to use a "
+            "directory you can write to."
+        ) from error
+
+
 def ensure_unlimited_stack() -> None:
     """Raise the stack size soft limit to unlimited, as MPAS-Analysis needs.
 
@@ -298,6 +320,9 @@ def _start_run(args: argparse.Namespace) -> _Run:
     # zppy's post-processing output is intermediate data: only the plots, and
     # what validation copies out, belong in the shared run directory.
     layout: RunLayout = run_layout(root, tag, os.path.join(scratch_dir, "output"))
+    # Before the run directory is created, so a scratch problem leaves nothing
+    # behind in the shared root. A resumed run needs it too: scratch is purged.
+    ensure_scratch_dir(scratch_dir)
     if args.tag:
         if not os.path.isdir(layout.root) or not os.path.isfile(layout.status):
             raise ValueError(
@@ -1764,7 +1789,8 @@ def _build_parser(
         help=(
             "Where intermediate data (worktrees, zppy's post-processing output) "
             "goes, one <tag> directory per run. Defaults to the user's scratch "
-            f"space, e.g. /lcrc/globalscratch/$USER/{SUITE_ROOT_DIRNAME} on Chrysalis."
+            f"space, e.g. /lcrc/group/e3sm/$USER/scratch/chrys/{SUITE_ROOT_DIRNAME} "
+            "on Chrysalis. Created if it does not exist."
         ),
     )
     parser.add_argument(

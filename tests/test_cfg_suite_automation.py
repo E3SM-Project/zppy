@@ -18,6 +18,14 @@ from tests.cfg_suite.params import (
     resolve_machine,
 )
 
+_ENSURE_SCRATCH_DIR = automation.ensure_scratch_dir
+
+
+@pytest.fixture(autouse=True)
+def _no_scratch_directories(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep runs from creating the machine's real scratch directories."""
+    monkeypatch.setattr(automation, "ensure_scratch_dir", lambda scratch_dir: None)
+
 
 @pytest.fixture(autouse=True)
 def _unlimited_stack(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -276,7 +284,7 @@ def test_intermediate_data_goes_to_scratch(tmp_path) -> None:
     # Worktrees and zppy's post-processing output are large and worthless once
     # the run is validated; only the plots belong under the shared root.
     run = _make_run(tmp_path)
-    scratch = "/lcrc/globalscratch/me/zppy_complete_run/tag"
+    scratch = "/lcrc/group/e3sm/me/scratch/chrys/zppy_complete_run/tag"
     assert run.worktree_root == f"{scratch}/worktrees"
     assert run.layout.output == f"{scratch}/output"
     assert run.layout.www == str(tmp_path / "shared" / "runs" / "tag" / "www")
@@ -1396,3 +1404,48 @@ def test_main_requires_an_unlimited_stack_only_to_submit_jobs(
             automation.main(argv)
     else:
         assert automation.main(argv) == 0
+
+
+def test_the_scratch_directory_is_created_with_its_parents(tmp_path: Path) -> None:
+    scratch = tmp_path / "e3sm" / "me" / "scratch" / "chrys" / "zppy_complete_run"
+    _ENSURE_SCRATCH_DIR(str(scratch))
+    assert scratch.is_dir()
+    _ENSURE_SCRATCH_DIR(str(scratch))  # Already there is fine.
+
+
+def test_an_uncreatable_scratch_directory_says_what_to_do(tmp_path: Path) -> None:
+    blocker = tmp_path / "file"
+    blocker.write_text("")
+    with pytest.raises(ValueError, match="--scratch-root"):
+        _ENSURE_SCRATCH_DIR(str(blocker / "scratch"))
+
+
+def test_a_new_run_creates_its_scratch_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    created: List[str] = []
+    monkeypatch.setattr(automation, "ensure_scratch_dir", created.append)
+    run = _make_run(tmp_path)
+    assert created == [os.path.dirname(run.layout.output)]
+
+
+def test_a_scratch_failure_leaves_no_run_directory_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(scratch_dir: str) -> None:
+        raise ValueError("cannot create scratch")
+
+    monkeypatch.setattr(automation, "ensure_scratch_dir", refuse)
+    args = automation._build_parser().parse_args(
+        [
+            "--machine",
+            "chrysalis",
+            "--shared-root",
+            str(tmp_path / "shared"),
+            "--username",
+            "me",
+        ]
+    )
+    with pytest.raises(ValueError, match="cannot create scratch"):
+        automation._start_run(args)
+    assert not (tmp_path / "shared" / "runs").exists()

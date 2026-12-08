@@ -349,3 +349,23 @@ def test_a_missing_mamba_falls_back_to_conda(monkeypatch) -> None:
     monkeypatch.setattr(environments.shutil, "which", lambda name: "/bin/mamba")
     assert environments.resolve_solver("mamba") == "mamba"
     assert environments.resolve_solver("conda") == "conda"
+
+
+def test_no_repository_defaults_to_a_retired_branch() -> None:
+    # MPAS-Analysis retired develop for main; a default naming a branch that no
+    # longer exists fails a fresh clone, and silently tests a stale local copy
+    # in an older one.
+    assert REPO_SPECS_BY_NAME["mpas_analysis"].default_branch == "main"
+    assert "develop" not in {
+        spec.default_branch for spec in REPO_SPECS_BY_NAME.values()
+    }
+
+
+def test_machine_scratch_directories_exist_on_their_machines() -> None:
+    # /lcrc/globalscratch is gone from Chrysalis.
+    for machine in MACHINE_PROFILES.values():
+        assert "globalscratch" not in machine.scratch_template
+    assert (
+        MACHINE_PROFILES["chrysalis"].scratch_workspace("me")
+        == "/lcrc/group/e3sm/me/scratch/chrys"
+    )
