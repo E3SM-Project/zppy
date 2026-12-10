@@ -355,6 +355,25 @@ def test_interpretation_does_not_call_an_uncompared_run_clean() -> None:
     assert "not necessarily attributable" in note
 
 
+def test_interpretation_names_each_repository_once() -> None:
+    # One diff is made per cfg and task, so a repository repeats.
+    diffs = [
+        envdiff.EnvironmentDiff("e3sm_diags", cfg=cfg, available=False)
+        for cfg in ("a", "b", "c")
+    ] + [envdiff.EnvironmentDiff("zppy")]
+    note = envdiff.interpretation(diffs, {})
+    assert note.count("`e3sm_diags`") == 1
+    assert envdiff.summarize(diffs)["unavailable"] == ["e3sm_diags"]
+
+
+def test_interpretation_says_when_nothing_could_be_compared() -> None:
+    diffs = [envdiff.EnvironmentDiff("e3sm_unified", available=False)] * 2
+    note = envdiff.interpretation(diffs, {})
+    assert "No environment could be compared" in note
+    # Not "no dependency changed": nothing was looked at.
+    assert "No dependency changed" not in note
+
+
 def test_packages_only_in_e3sm_unified_are_not_listed(tmp_path) -> None:
     # Unified bundles every tool; a repository's own environment has a fraction
     # of them. Only what this run's environment contains is a real difference.

@@ -43,16 +43,25 @@ def test_compare(tmp_path):
     assert mismatched_images == ["CRU-TREFHT-ANN-land_60S90N"]
 
 
-def test_new_cfg_without_baseline_is_not_image_compared(
+def test_a_task_marked_not_compared_is_not_compared_but_is_reported(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
+    # It used to be skipped outright: no summary row, no list of its images, and
+    # ZPPY_REQUIRE_BASELINES could not fail on it.
     def fail_comparison(*args: object, **kwargs: object) -> None:
         raise AssertionError("unexpected image comparison")
 
-    monkeypatch.setattr(
-        image_checker,
-        "check_images",
-        fail_comparison,
+    monkeypatch.setattr(image_checker, "_check_mismatched_images", fail_comparison)
+    case_dir = (
+        tmp_path / "zppy_weekly_legacy_3.2.0_comprehensive_v3_www" / "run"
+    ) / "v3.LR.historical_0051"
+    _write_png_files(
+        case_dir.parent,
+        [
+            "v3.LR.historical_0051/e3sm_diags/a.png",
+            "v3.LR.historical_0051/e3sm_diags/b.png",
+        ],
+        side=".",
     )
     results: dict[str, Results] = {}
 
@@ -74,7 +83,19 @@ def test_new_cfg_without_baseline_is_not_image_compared(
         results,
     )
 
-    assert results == {}
+    result = results["legacy_3.2.0_comprehensive_v3_e3sm_diags"]
+    assert result.baseline_missing
+    assert result.file_list_new == [
+        "e3sm_diags/a.png",
+        "e3sm_diags/b.png",
+    ]
+    listing = (
+        case_dir
+        / "image_check_failures_legacy_3.2.0_comprehensive_v3"
+        / "e3sm_diags"
+        / "new_images.txt"
+    )
+    assert listing.read_text().splitlines() == result.file_list_new
 
 
 def test_markdown_and_html_attention_counts_match(

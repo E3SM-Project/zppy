@@ -251,6 +251,60 @@ def test_baseline_tasks_missing_from_the_baseline_run_are_not_compared(
     assert not_compared["reason"] == "task not in baseline"
 
 
+def _write_baseline_run(
+    shared: Path, tag: str, cfgs: List[str], tasks: List[str]
+) -> None:
+    run_dir = shared / "runs" / tag
+    run_dir.mkdir(parents=True)
+    (run_dir / "manifest.json").write_text(
+        json.dumps({"tag": tag, "cfgs": cfgs, "tasks": tasks})
+    )
+
+
+@pytest.mark.parametrize(
+    "baseline_cfgs, baseline_tasks, reason",
+    [
+        (["weekly_bundles"], [], "new cfg"),
+        (["weekly_comprehensive_v3"], ["climo", "ts"], "task not in baseline"),
+    ],
+)
+def test_a_requested_baseline_that_cannot_answer_is_an_error(
+    tmp_path, baseline_cfgs: List[str], baseline_tasks: List[str], reason: str
+) -> None:
+    # Asked for by name, "not compared" would let a regression pass, and
+    # promote reads not-compared as a first run.
+    cfg = "weekly_comprehensive_v3"
+    run = _make_run(
+        tmp_path,
+        ["--cfg", cfg, "--task", "e3sm_diags", "--baseline", "e3sm_diags=other"],
+    )
+    _write_baseline_run(tmp_path / "shared", "other", baseline_cfgs, baseline_tasks)
+
+    with pytest.raises(automation.StageError, match=reason) as error:
+        automation._record_baseline(run)
+    assert error.value.stage == "prepare_failed"
+    assert "e3sm_diags" in str(error.value)
+
+
+def test_a_default_baseline_that_lacks_the_cfg_is_still_just_not_compared(
+    tmp_path,
+) -> None:
+    # Only a baseline someone named is held to answering.
+    cfg = "weekly_comprehensive_v3"
+    run = _make_run(tmp_path, ["--cfg", cfg, "--task", "e3sm_diags"])
+    shared = tmp_path / "shared"
+    _write_baseline_run(shared, "previous", ["weekly_bundles"], [])
+    (shared / "baselines").mkdir()
+    (shared / "baselines" / "latest-main").symlink_to("../runs/previous")
+
+    automation._record_baseline(run)
+
+    entry = automation._mapping(
+        automation._mapping(run.status["baseline_by_cfg_task"])[f"{cfg}:e3sm_diags"]
+    )
+    assert entry["state"] == "not-compared"
+
+
 def test_repo_path_uses_the_real_directory_names() -> None:
     args = argparse.Namespace(repo_root="/home/me/ez", repo_paths={})
     # The config keys are not the directory names on disk.
@@ -676,6 +730,75 @@ def test_unified_e3sm_to_cmip_environment_is_compared(tmp_path) -> None:
     assert len(diffs) == 1
     assert diffs[0].repo == "e3sm_to_cmip"
     assert diffs[0].differs
+
+
+def _unified_description(version: str) -> str:
+    return (
+        "Task: livvkit\nConda environment: E3SM-Unified\n"
+        "Package versions:\n-----------------\n"
+        f"# Name Version Build Channel\nnco {version} h1_0 conda-forge\n"
+    )
+
+
+def test_tasks_that_run_in_unified_are_compared_or_reported_not_skipped(
+    tmp_path,
+) -> None:
+    # climo, ts and tc_analysis (zppy's own tasks), ilamb and livvkit all run in
+    # the cfg's default environment, E3SM-Unified. A Unified change, such as a
+    # new NCO, used to be reported as "No dependency changed" because none of
+    # them were compared against it.
+    run = _make_run(tmp_path)
+    cfg = run.cfgs[0]
+    baseline = automation.RunLayout(str(tmp_path / "baseline"))
+    for layout, version in ((baseline, "5.2.0"), (run.layout, "5.3.0")):
+        Path(layout.env_descriptions).mkdir(parents=True)
+        Path(layout.env_descriptions, "livvkit.txt").write_text(
+            _unified_description(version), encoding="utf-8"
+        )
+    run.status["baseline_by_cfg_task"] = {
+        f"{cfg}:{task}": {"run_dir": baseline.root, "tag": "baseline"}
+        for task in ("climo", "ts", "tc_analysis", "ilamb", "livvkit")
+    }
+
+    diffs, note = automation._compare_environments(run)
+
+    by_task = {diff.task: diff for diff in diffs}
+    assert set(by_task) == {"climo", "ts", "tc_analysis", "ilamb", "livvkit"}
+    assert {diff.repo for diff in diffs} == {"e3sm_unified"}
+    # livvkit has a description on both sides, so it is really compared.
+    assert by_task["livvkit"].available
+    assert [change.name for change in by_task["livvkit"].changes] == ["nco"]
+    # The rest have no listing, and say so rather than being left out.
+    for task in ("climo", "ts", "tc_analysis", "ilamb"):
+        assert not by_task[task].available
+        assert "runs in E3SM-Unified" in by_task[task].detail
+    assert "Dependencies changed in `e3sm_unified`" in note
+
+
+def test_environment_modes_come_from_the_recorded_environment(tmp_path) -> None:
+    # A run resumed without --env-type is still judged by what it was made as.
+    run = _make_run(tmp_path)
+    cfg = run.cfgs[0]
+    assert "e3sm_diags" not in run.args.env_types
+    run.environments = {
+        "e3sm_diags": Environment("e3sm_diags", "baseline", "env", "activate")
+    }
+    baseline = automation.RunLayout(str(tmp_path / "baseline"))
+    Path(baseline.environments).mkdir(parents=True)
+    Path(run.layout.environments).mkdir(parents=True)
+    Path(baseline.environment_file("e3sm_diags")).write_text(
+        "name: env\ndependencies:\n  - numpy=2.1.0=py313_0\n", encoding="utf-8"
+    )
+    Path(run.layout.environment_file("e3sm_diags")).write_text(
+        "name: env\ndependencies:\n  - numpy=2.2.0=py313_0\n", encoding="utf-8"
+    )
+    run.status["baseline_by_cfg_task"] = {
+        f"{cfg}:e3sm_diags": {"run_dir": baseline.root, "tag": "baseline"}
+    }
+
+    _, note = automation._compare_environments(run)
+
+    assert "was meant to reproduce the baseline's but does not" in note
 
 
 def test_a_validated_run_reports_passed(tmp_path) -> None:

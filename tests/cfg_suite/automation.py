@@ -69,6 +69,7 @@ from tests.cfg_suite.params import (
     REPO_SPECS,
     REPO_SPECS_BY_NAME,
     SUITE_ROOT_DIRNAME,
+    UNIFIED_ENV_LABEL,
     ZPPY_INTERFACES_UNIT_TESTS,
     ZPPY_TASK_UNIT_TESTS,
     ZPPY_UNIT_TESTS,
@@ -79,6 +80,7 @@ from tests.cfg_suite.params import (
     is_bundles_cfg,
     repo_for_task,
     resolve_machine,
+    runs_in_unified,
 )
 from tests.cfg_suite.slurm import queued_job_ids, wait_for_user_jobs
 from tests.cfg_suite.worktrees import Checkout, create_checkout, remove_checkouts
@@ -718,6 +720,17 @@ def _record_baseline(run: _Run) -> RunLayout | None:
                 # task added to this cfg since.
                 reason = "task not in baseline"
             if reason:
+                requested = run.args.baseline_overrides
+                if f"{cfg}:{task}" in requested or task in requested:
+                    # Asked for by name, so a baseline that cannot answer is a
+                    # mistake. Calling it "not compared" would let a regression
+                    # pass, and promote treats not-compared as a first run.
+                    raise StageError(
+                        "prepare_failed",
+                        f"The requested baseline {selected.root} has no results "
+                        f"for {cfg}/{task} ({reason}). Name a run that ran it, "
+                        "or drop the request to leave it not compared.",
+                    )
                 logger.info(
                     "No baseline for %s/%s in %s: %s", cfg, task, selected.root, reason
                 )
@@ -1133,6 +1146,7 @@ def _stage_validate(run: _Run) -> None:
         "failure_count": sweep.failure_count,
         "failures_by_cfg": sweep.failures_by_cfg,
         "missing_dirs": sweep.missing_dirs,
+        "tasks_without_jobs": sweep.tasks_without_jobs,
         "job_counts_by_cfg_task": sweep.job_counts_by_cfg_task,
         "failed_jobs_by_cfg_task": sweep.failed_jobs_by_cfg_task,
     }
@@ -1217,23 +1231,33 @@ def _compare_environments(run: _Run) -> Tuple[List[envdiff.EnvironmentDiff], str
         cfg, separator, task = key.partition(":")
         if not separator or task not in run.tasks:
             continue
-        spec = repo_for_task(task)
-        if spec is None or spec.name not in run.environments:
-            continue
         selected = _mapping(entry)
         baseline_dir = str(selected.get("run_dir") or "")
         if not baseline_dir:
             continue
-        diffs.extend(
-            envdiff.compare_run_environments(
-                run.layout,
-                RunLayout(baseline_dir),
-                [spec.name],
-                cfg=cfg,
-                task=task,
+        baseline_layout = RunLayout(baseline_dir)
+        spec = repo_for_task(task)
+        if spec is not None and spec.name in run.environments:
+            diffs.extend(
+                envdiff.compare_run_environments(
+                    run.layout, baseline_layout, [spec.name], cfg=cfg, task=task
+                )
             )
-        )
-        modes[spec.name] = str(run.args.env_types.get(spec.name, ENV_TYPE_DEV))
+            # What the environment was when it was made, not what this command
+            # line says: a resumed run need not repeat --env-type.
+            modes[spec.name] = run.environments[spec.name].env_type
+        if runs_in_unified(task):
+            # Compared against the baseline's own Unified, never skipped: where
+            # no package listing exists it is reported as not compared.
+            diffs.extend(
+                envdiff.compare_run_environments(
+                    run.layout,
+                    baseline_layout,
+                    [UNIFIED_ENV_LABEL],
+                    cfg=cfg,
+                    task=task,
+                )
+            )
     if not diffs:
         return [], ""
     note: str = envdiff.interpretation(diffs, modes)

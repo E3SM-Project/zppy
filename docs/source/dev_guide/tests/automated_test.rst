@@ -58,7 +58,13 @@ start the run from only needs Python and ``mache``.
 
 ``validate``
     Sweeps every job's status files for entries that are not ``OK``, runs the
-    integration tests, and submits the image checker as its own batch job.
+    integration tests, and submits the image checker as its own batch job. A
+    selected task that left no status file at all also fails the sweep, since
+    zppy skips a task whose dependency left none and there is then nothing
+    non-``OK`` to find; the report names those tasks. Every check runs before the
+    stage fails, so the report covers what did finish. If the queue cannot be
+    read (``squeue`` failing) the run stops after a few tries instead of treating
+    that as an empty queue.
 
 ``report``
     Writes ``cfg-suite-report.json`` and ``cfg-suite-report.md``.
@@ -441,6 +447,12 @@ Both reports land in the run directory under the shared root:
         artifacts/                 Copied out of the worktree.
         image_checker_<tag>.o<id>  Image checker output.
 
+The overall status is ``passed`` only if validation passed. Anything else --
+``validation_failed``, ``jobs_failed``, ``tests_failed``, ``images_failed`` or
+``incomplete`` -- is not promotable without ``--allow-failed``. A run that
+stopped in ``validation_failed`` never reads as ``passed``, whatever else the
+report found.
+
 The Markdown report opens with the overall status and the baseline selected for
 each cfg/task, including its production date and repository commits. It then
 covers what was tested (each repository's commit and environment), the unit
@@ -493,6 +505,15 @@ the baseline's**, because that decides how to read everything below it:
   ``--env-type <repo>=baseline`` but the environment still differs. The panel
   opens by default and is marked, because the image differences prove nothing
   about the code until it is resolved.
+
+``climo``, ``ts``, ``tc_analysis``, ``ilamb`` and ``livvkit`` run in E3SM-Unified
+whichever environments the repositories use, so they are compared against the
+baseline's Unified, by package version where both runs have a listing for the
+task (as ``livvkit`` does). Where they do not, the page says ``e3sm_unified``
+could not be compared; it never says "No dependency changed" for something that
+was not looked at. A repository is named once, however many cfgs and tasks used
+it, and the mode a repository was made in is read from the run itself, so a run
+resumed without ``--env-type`` is still judged by what it was.
 
 Packages that most often move results (``numpy``, ``matplotlib``, ``xarray``,
 ``nco``, ``esmf``, the analysis packages themselves) are listed first and
@@ -706,7 +727,9 @@ A newly added cfg/task pair with no baseline is recorded as ``not compared``;
 it does not produce an image-comparison result until a baseline is available.
 The same applies when the baseline run included the cfg but not the task --
 for instance one promoted from a ``--task`` subset, or a task added to the cfg
-since -- and the report gives that reason. If the image checker itself finds
+since -- and the report gives that reason. The image checker still reports
+these tasks: each gets a ``NO BASELINE`` row with its images listed as new, so
+``ZPPY_REQUIRE_BASELINES`` can fail on them. If the image checker itself finds
 no image list, or a list with no entries for a task, it reports that check as
 ``NO BASELINE`` in ``test_images_summary.md`` instead of failing, and the
 other checks still run. Every image such a task produced is listed as new, the
@@ -727,7 +750,11 @@ running the image checker directly, compares against a run other than
 
 Automation accepts repeatable task-wide or cfg/task-specific ``--baseline``
 selections. An exact cfg/task selection takes precedence over a task-wide
-selection; otherwise the channel's resolved default or override is used:
+selection; otherwise the channel's resolved default or override is used. A
+selection must name a run that has results for that cfg and task. If the named
+run exists but never ran them, the run stops in ``prepare``: calling it ``not
+compared`` would let a regression pass, and ``promote`` treats ``not compared``
+as a first comparison.
 
 .. code-block:: bash
 

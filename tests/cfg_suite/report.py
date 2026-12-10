@@ -86,6 +86,7 @@ def render_report(status: Dict[str, Any], layout: RunLayout) -> Dict[str, Any]:
             "failure_count": int(sweep.get("failure_count", 0) or 0),
             "failures_by_cfg": _mapping(sweep.get("failures_by_cfg")),
             "missing_dirs": list(sweep.get("missing_dirs") or []),
+            "tasks_without_jobs": _mapping(sweep.get("tasks_without_jobs")),
         },
         "pytest_results": [
             {
@@ -589,8 +590,19 @@ def _status_section(report: Dict[str, Any]) -> List[str]:
 
     failures: Dict[str, Any] = _mapping(sweep.get("failures_by_cfg"))
     missing: List[Any] = list(sweep.get("missing_dirs") or [])
+    idle: Dict[str, Any] = _mapping(sweep.get("tasks_without_jobs"))
     lines.append(f"{sweep.get('failure_count', 0)} non-OK entries.")
     lines.append("")
+    if idle:
+        lines.append(
+            "Selected tasks that ran no jobs (zppy skips a task whose dependency "
+            "left no status file, so look at what they depend on):"
+        )
+        lines.append("")
+        for cfg in sorted(idle):
+            names = ", ".join(f"`{task}`" for task in sorted(idle[cfg] or []))
+            lines.append(f"* `{cfg}`: {names}")
+        lines.append("")
     for cfg in sorted(failures):
         entries: List[Any] = list(failures[cfg] or [])
         lines.extend([f"`{cfg}`:", "", "```"])
@@ -770,13 +782,25 @@ def _report_status(
 
     state: str = str(image_check.get("state", "NOT_RUN"))
     if state == "NOT_APPLICABLE":
-        return _PASSED
+        return _finished_status(stage)
     if state == "NOT_RUN":
         return "incomplete"
     if not job_passed(state, str(image_check.get("exit_code", "N/A"))):
         return "images_failed"
 
-    return _PASSED
+    return _finished_status(stage)
+
+
+def _finished_status(stage: str) -> str:
+    """Return ``passed`` unless the run itself said validation failed.
+
+    Validation can fail after the data above looks clean: writing the image
+    lists, capturing the settings baselines or collecting artifacts raises after
+    the image check passed, or a resumed validate dies before rewriting these
+    fields. Promotion reads this status, so a failure stage must never read as
+    passed.
+    """
+    return "validation_failed" if stage == "validation_failed" else _PASSED
 
 
 def _mapping(value: Any) -> Dict[str, Any]:

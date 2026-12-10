@@ -85,10 +85,18 @@ class StatusSweep:
     missing_dirs: List[str] = field(default_factory=list)
     job_counts_by_cfg_task: Dict[str, Dict[str, int]] = field(default_factory=dict)
     failed_jobs_by_cfg_task: Dict[str, Dict[str, int]] = field(default_factory=dict)
+    # cfg name -> selected tasks that left no status file at all. zppy skips a
+    # task whose dependency left none, so these ran no jobs, and there is
+    # nothing non-OK to find in a status file that was never written.
+    tasks_without_jobs: Dict[str, List[str]] = field(default_factory=dict)
 
     @property
     def passed(self) -> bool:
-        return not self.failures_by_cfg and not self.missing_dirs
+        return (
+            not self.failures_by_cfg
+            and not self.missing_dirs
+            and not self.tasks_without_jobs
+        )
 
     @property
     def failure_count(self) -> int:
@@ -195,10 +203,20 @@ def sweep_status_files(
             if failed and task is not None and selected_tasks is not None:
                 sweep.failed_jobs_by_cfg_task[cfg][task] += 1
 
+        if selected_tasks is not None:
+            idle: List[str] = sorted(
+                task
+                for task, count in sweep.job_counts_by_cfg_task[cfg].items()
+                if count == 0
+            )
+            if idle:
+                logger.error("%s: selected tasks with no status files: %s", cfg, idle)
+                sweep.tasks_without_jobs[cfg] = idle
+
         if failures:
             logger.error("%s: %s non-OK status entries", cfg, len(failures))
             sweep.failures_by_cfg[cfg] = failures
-        else:
+        elif cfg not in sweep.tasks_without_jobs:
             logger.info("%s: all status files OK", cfg)
 
     return sweep

@@ -147,8 +147,22 @@ def set_up_and_run_image_checker(
     for task in task_list:
         baseline = baseline_by_cfg_task.get(f"{cfg_name}:{task}", {})
         if baseline.get("state") == "not-compared":
-            reason = baseline.get("reason", "no baseline")
+            reason = str(baseline.get("reason") or "no baseline")
             print(f"Not comparing {cfg_name}/{task}: {reason}")
+            # Not skipped: it reads like every other task with nothing to compare
+            # against, with a summary row, its images listed as new, and
+            # ZPPY_REQUIRE_BASELINES able to fail on it.
+            not_compared = Parameters(
+                {
+                    "actual_images_dir": actual_images_dir,
+                    "expected_images_dir": "",
+                    "diff_dir": diff_dir,
+                    "expected_images_list": "",
+                }
+            )
+            test_results_dict[f"{cfg_specifier}_{task}"] = check_images(
+                not_compared, task, no_baseline_reason=reason
+            )
             continue
         baseline_www = baseline.get("www") or expansions.get("baseline_www")
         baseline_image_lists = baseline.get("image_lists") or expansions.get(
@@ -187,8 +201,18 @@ def set_up_and_run_image_checker(
 # Generalized image checking ##################################################
 
 
-def check_images(parameters: Parameters, prefix: str):
-    test_results = _check_mismatched_images(parameters, prefix)
+def check_images(
+    parameters: Parameters, prefix: str, no_baseline_reason: Optional[str] = None
+):
+    """Check one task's images, or list them as new if there is no baseline.
+
+    ``no_baseline_reason`` says the baseline is already known not to cover this
+    task, so nothing is compared and every image this run produced is new.
+    """
+    if no_baseline_reason:
+        test_results = _no_baseline_results(parameters, prefix, no_baseline_reason)
+    else:
+        test_results = _check_mismatched_images(parameters, prefix)
     diff_subdir = f"{parameters.diff_dir}/{prefix}"
     if not os.path.exists(diff_subdir):
         os.makedirs(diff_subdir, exist_ok=True)

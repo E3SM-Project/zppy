@@ -637,3 +637,60 @@ def test_new_images_do_not_make_a_check_need_review(tmp_path) -> None:
     summary = open(written[-1]).read()
     assert "0 of 1 checks need review" in summary
     assert "1 new image(s) are not in the baseline (informational)." in summary
+
+
+def test_a_selected_task_with_no_status_files_fails_the_sweep(tmp_path) -> None:
+    # zppy skips a task whose dependency left no status file, so every file that
+    # exists reads OK and the run looked clean.
+    _write_status_dir(
+        str(tmp_path),
+        "weekly_comprehensive_v3",
+        "v3.LR.historical_0051",
+        {"climo_atm.status": "OK\n"},
+    )
+    tasks = {"weekly_comprehensive_v3": {"climo", "ts", "e3sm_to_cmip"}}
+
+    sweep = validate.sweep_status_files(
+        RunLayout(str(tmp_path)), ["weekly_comprehensive_v3"], tasks
+    )
+
+    assert not sweep.passed
+    assert sweep.failure_count == 0
+    assert sweep.tasks_without_jobs == {
+        "weekly_comprehensive_v3": ["e3sm_to_cmip", "ts"]
+    }
+    assert validate.task_statuses_by_cfg(sweep, tasks)["weekly_comprehensive_v3"] == {
+        "climo": "OK",
+        "ts": "not run",
+        "e3sm_to_cmip": "not run",
+    }
+
+
+def test_a_sweep_without_a_task_selection_does_not_require_jobs(tmp_path) -> None:
+    _write_status_dir(
+        str(tmp_path),
+        "weekly_comprehensive_v3",
+        "v3.LR.historical_0051",
+        {"climo_atm.status": "OK\n"},
+    )
+    sweep = validate.sweep_status_files(
+        RunLayout(str(tmp_path)), ["weekly_comprehensive_v3"]
+    )
+    assert sweep.passed
+    assert sweep.tasks_without_jobs == {}
+
+
+def test_every_selected_task_having_jobs_passes(tmp_path) -> None:
+    _write_status_dir(
+        str(tmp_path),
+        "weekly_comprehensive_v3",
+        "v3.LR.historical_0051",
+        {"climo_atm.status": "OK\n", "ts_atm_monthly.status": "OK\n"},
+    )
+    sweep = validate.sweep_status_files(
+        RunLayout(str(tmp_path)),
+        ["weekly_comprehensive_v3"],
+        {"weekly_comprehensive_v3": {"climo", "ts"}},
+    )
+    assert sweep.passed
+    assert sweep.tasks_without_jobs == {}

@@ -240,6 +240,23 @@ REPO_SPECS_BY_NAME: Dict[str, RepoSpec] = {spec.name: spec for spec in REPO_SPEC
 # Tasks run from the E3SM-Unified environment rather than a dev environment.
 UNIFIED_ONLY_TASKS: Tuple[str, ...] = ("livvkit",)
 
+# What an environment comparison calls E3SM-Unified, for the tasks that run in it.
+UNIFIED_ENV_LABEL: str = "e3sm_unified"
+
+
+def runs_in_unified(task: str) -> bool:
+    """Return whether a task's jobs run in E3SM-Unified.
+
+    Only a repository other than zppy gets an environment of its own
+    (``environments_by_task``). zppy's own tasks (climo, ts, tc_analysis) and
+    tasks with no repository (ilamb, livvkit) take the cfg's default
+    ``environment_commands``, which is E3SM-Unified. A Unified change, say a new
+    NCO, therefore shows up in them and in none of the dev environments.
+    """
+    spec = repo_for_task(task)
+    return spec is None or spec.name == "zppy" or task in UNIFIED_ONLY_TASKS
+
+
 # Display names for packages with no repository in the run: their tasks always
 # come from E3SM-Unified.
 _UNIFIED_PACKAGES: Dict[str, str] = {"ilamb": "ILAMB", "livvkit": "LIVVkit"}

@@ -200,6 +200,45 @@ def test_next_steps_point_at_promotion(paths) -> None:
     )
 
 
+def test_a_validation_failure_never_reads_as_passed(paths) -> None:
+    # Everything the report can see looks clean, but validation itself failed,
+    # for instance while capturing the settings baselines.
+    status = _passing_status()
+    status["stage"] = "validation_failed"
+    status["error"] = "capturing the settings baselines failed"
+
+    report = report_module.render_report(status, paths)
+
+    assert report["status"] == "validation_failed"
+
+
+def test_a_validation_failure_is_not_passed_when_images_are_not_applicable(
+    paths,
+) -> None:
+    status = _passing_status()
+    status["stage"] = "validation_failed"
+    status["image_check"] = {"state": "NOT_APPLICABLE"}
+    assert report_module.render_report(status, paths)["status"] == "validation_failed"
+
+
+def test_tasks_that_ran_no_jobs_fail_the_report_and_are_named(paths) -> None:
+    status = _passing_status()
+    status["stage"] = "validation_failed"
+    status["status_sweep"] = {
+        "passed": False,
+        "failure_count": 0,
+        "failures_by_cfg": {},
+        "missing_dirs": [],
+        "tasks_without_jobs": {"weekly_comprehensive_v3": ["e3sm_to_cmip", "ts"]},
+    }
+    report = report_module.render_report(status, paths)
+    markdown = report_module.render_markdown(report)
+
+    assert report["status"] == "jobs_failed"
+    assert "Selected tasks that ran no jobs" in markdown
+    assert "* `weekly_comprehensive_v3`: `e3sm_to_cmip`, `ts`" in markdown
+
+
 def test_failing_integration_test_fails_the_report(paths) -> None:
     status = _passing_status()
     status["pytest_results"] = [

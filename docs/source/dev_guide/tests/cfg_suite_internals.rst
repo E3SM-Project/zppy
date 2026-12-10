@@ -221,6 +221,12 @@ when the queue has drained, and cancelling this run's jobs that SLURM reports
 as ``DependencyNeverSatisfied``; ``wait_for_user_jobs`` adds their IDs to an
 optional ``cancelled`` set so ``automation.py`` can record them.
 
+``squeue`` is called without ``check=False``, so a failed call raises instead of
+returning the empty output that would read as an empty queue. A wait tolerates
+``MAX_CONSECUTIVE_POLL_FAILURES - 1`` failed polls in a row and then raises, and
+on resume ``_clear_stale_status_files`` leaves every status file alone when the
+queue cannot be read, since it cannot tell a stale ``WAITING`` from a live one.
+
 Validation: three checks, in order
 =====================================
 

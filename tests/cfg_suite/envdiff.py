@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Tuple
 
 from tests.cfg_suite.layout import RunLayout
-from tests.cfg_suite.params import REPO_SPECS_BY_NAME
+from tests.cfg_suite.params import REPO_SPECS_BY_NAME, UNIFIED_ENV_LABEL
 
 logger: logging.Logger = logging.getLogger(__name__)
 
@@ -313,6 +313,12 @@ def compare_run_environments(
                         f"No environment export or package listing for "
                         f"{' and '.join(missing)}; dependency changes could not "
                         "be compared."
+                        + (
+                            f" {task or 'This task'} runs in E3SM-Unified, whose "
+                            "packages are not recorded per task."
+                            if repo == UNIFIED_ENV_LABEL
+                            else ""
+                        )
                     ),
                 )
             )
@@ -416,8 +422,8 @@ def summarize(diffs: List[EnvironmentDiff]) -> Dict[str, object]:
     comparable: List[EnvironmentDiff] = [diff for diff in diffs if diff.available]
     return {
         "compared": len(comparable),
-        "unavailable": [diff.repo for diff in diffs if not diff.available],
-        "repos_differing": [diff.repo for diff in comparable if diff.differs],
+        "unavailable": sorted({diff.repo for diff in diffs if not diff.available}),
+        "repos_differing": sorted({diff.repo for diff in comparable if diff.differs}),
         "change_count": sum(len(diff.changes) for diff in comparable),
         "notable_change_count": sum(len(diff.notable_changes) for diff in comparable),
         "repos": [diff.as_dict() for diff in diffs],
@@ -433,9 +439,9 @@ def interpretation(
     holding fixed, so the report states which one applies rather than leaving a
     reader to work it out.
     """
-    differing: List[str] = [
-        diff.repo for diff in diffs if diff.available and diff.differs
-    ]
+    differing: List[str] = sorted(
+        {diff.repo for diff in diffs if diff.available and diff.differs}
+    )
     reproduced: List[str] = [
         repo for repo, mode in environment_modes.items() if mode == "baseline"
     ]
@@ -449,12 +455,20 @@ def interpretation(
             "differences in this run are **not** attributable to the code "
             "under review until that is resolved."
         )
-    unavailable: List[str] = sorted(diff.repo for diff in diffs if not diff.available)
+    # One diff per cfg and task, so a repository appears many times.
+    unavailable: List[str] = sorted({diff.repo for diff in diffs if not diff.available})
     if not differing and unavailable:
         # "Could not check" must never read as "nothing changed".
+        names: str = ", ".join(f"`{repo}`" for repo in unavailable)
+        if not any(diff.available for diff in diffs):
+            return (
+                f"No environment could be compared ({names}), so image "
+                "differences are not necessarily attributable to the code under "
+                "test."
+            )
         return (
             "No dependency changed in the environments compared, but "
-            + ", ".join(f"`{repo}`" for repo in unavailable)
+            + names
             + " could not be compared, so image differences are not necessarily "
             "attributable to the code under test."
         )

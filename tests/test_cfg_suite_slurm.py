@@ -300,3 +300,108 @@ def test_queued_jobs_parses_job_ids_and_reasons(
         "111": "DependencyNeverSatisfied",
         "222": "Priority",
     }
+
+
+def _failing_queue(monkeypatch: pytest.MonkeyPatch, answers: list) -> list:
+    """Make queued_jobs return each answer in turn; a CommandError is raised."""
+    polls: list = []
+    remaining = iter(answers)
+
+    def queued_jobs(user: str):
+        polls.append(user)
+        answer = next(remaining)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(slurm, "queued_jobs", queued_jobs)
+    return polls
+
+
+def test_a_failed_squeue_is_an_error_not_an_empty_queue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(args, **kwargs) -> str:
+        if kwargs.get("check", True):
+            raise CommandError(list(args), 1, "slurm_load_jobs error")
+        return ""
+
+    monkeypatch.setattr(slurm, "run_command", fail)
+
+    with pytest.raises(CommandError):
+        slurm.queued_job_ids("me")
+    with pytest.raises(CommandError):
+        slurm.queued_jobs("me")
+    with pytest.raises(CommandError):
+        slurm.queued_job_count("me")
+
+
+def test_one_failed_poll_is_not_read_as_a_drained_queue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Validation must not start while jobs are still running.
+    polls = _failing_queue(
+        monkeypatch,
+        [
+            CommandError(["squeue"], 1, "timed out"),
+            {"123": "Running"},
+            {},
+        ],
+    )
+    sleeps: List[float] = []
+
+    outcome = slurm.wait_for_user_jobs(
+        "me",
+        job_ids={"123"},
+        check_interval=1,
+        max_wait=100,
+        sleep=sleeps.append,
+    )
+
+    assert outcome == "drained"
+    # The failed poll and the one that still saw the job both kept waiting.
+    assert len(polls) == 3
+    assert len(sleeps) == 2
+
+
+def test_repeated_failed_polls_give_up_instead_of_guessing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    error = CommandError(["squeue"], 1, "down")
+    polls = _failing_queue(monkeypatch, [error] * 10)
+
+    with pytest.raises(CommandError):
+        slurm.wait_for_user_jobs(
+            "me",
+            job_ids={"123"},
+            check_interval=1,
+            max_wait=100,
+            sleep=lambda _: None,
+        )
+    assert len(polls) == slurm.MAX_CONSECUTIVE_POLL_FAILURES
+
+
+def test_a_good_poll_resets_the_failure_count(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    error = CommandError(["squeue"], 1, "blip")
+    _failing_queue(
+        monkeypatch,
+        [error, error, {"1": "Running"}, error, error, {}],
+    )
+    assert (
+        slurm.wait_for_user_jobs(
+            "me",
+            job_ids={"1"},
+            check_interval=1,
+            max_wait=100,
+            sleep=lambda _: None,
+        )
+        == "drained"
+    )
+
+
+def test_there_is_no_way_to_cancel_every_job_of_the_user() -> None:
+    # scancel -u would take other runs' jobs with it; waiting and cancelling go
+    # by job ID.
+    assert not hasattr(slurm, "cancel_all")

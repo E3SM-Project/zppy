@@ -29,6 +29,11 @@ TERMINAL_STATE_PREFIXES: tuple[str, ...] = (
 # A job whose dependency can never be satisfied will sit in the queue forever.
 DEPENDENCY_NEVER_SATISFIED: str = "DependencyNeverSatisfied"
 
+# squeue can fail for a moment (the controller restarting, a network blip). One
+# failed poll is not evidence that the queue drained, so the wait tolerates a few
+# in a row and then gives up rather than guessing.
+MAX_CONSECUTIVE_POLL_FAILURES: int = 3
+
 
 def job_passed(state: str, exit_code: str) -> bool:
     """Whether a job completed and its script exited zero."""
@@ -97,25 +102,38 @@ def job_status(job_id: str) -> tuple[str, str] | None:
 
 def queued_job_count(user: str) -> int:
     """Return how many jobs the user currently has in the queue."""
-    output: str = run_command(["squeue", "-h", "-u", user], check=False)
+    output: str = run_command(["squeue", "-h", "-u", user])
     return len([line for line in output.splitlines() if line.strip()])
 
 
 def queued_job_ids(user: str) -> Set[str]:
-    """Return the IDs of the jobs the user currently has in the queue."""
-    output: str = run_command(["squeue", "-h", "-u", user, "-o", "%i"], check=False)
+    """Return the IDs of the jobs the user currently has in the queue.
+
+    Raises
+    ------
+    CommandError
+        If ``squeue`` fails. An empty answer from a failed call would read as an
+        empty queue.
+    """
+    output: str = run_command(["squeue", "-h", "-u", user, "-o", "%i"])
     return {line.strip() for line in output.splitlines() if line.strip()}
 
 
 def queued_reasons(user: str) -> List[str]:
     """Return the pending reason for each of the user's queued jobs."""
-    output: str = run_command(["squeue", "-h", "-u", user, "-o", "%r"], check=False)
+    output: str = run_command(["squeue", "-h", "-u", user, "-o", "%r"])
     return [line.strip() for line in output.splitlines() if line.strip()]
 
 
 def queued_jobs(user: str) -> Dict[str, str]:
-    """Return each queued job ID and its pending reason."""
-    output: str = run_command(["squeue", "-h", "-u", user, "-o", "%i|%r"], check=False)
+    """Return each queued job ID and its pending reason.
+
+    Raises
+    ------
+    CommandError
+        If ``squeue`` fails, for the reason given at :func:`queued_job_ids`.
+    """
+    output: str = run_command(["squeue", "-h", "-u", user, "-o", "%i|%r"])
     jobs: Dict[str, str] = {}
     for line in output.splitlines():
         job_id, separator, reason = line.partition("|")
@@ -130,14 +148,6 @@ def cancel_job(job_id: str) -> None:
         run_command(["scancel", job_id])
     except CommandError as error:
         logger.warning("Could not cancel job %s: %s", job_id, error)
-
-
-def cancel_all(user: str) -> None:
-    """Cancel every job belonging to the user."""
-    try:
-        run_command(["scancel", "-u", user])
-    except CommandError as error:
-        logger.warning("Could not cancel jobs for %s: %s", user, error)
 
 
 def wait_for_job(
@@ -208,13 +218,35 @@ def wait_for_user_jobs(
         when any job was cancelled for an unsatisfiable dependency, or
         ``"timed_out"``.
 
+    Raises
+    ------
+    CommandError
+        If the queue cannot be read several polls in a row.
+
     If ``cancelled`` is given, the IDs of the jobs cancelled for an
     unsatisfiable dependency are added to it, so a caller can report them.
     """
     elapsed: int = 0
     cancelled_dependency_job: bool = False
+    failed_polls: int = 0
     while elapsed < max_wait:
-        queued: Dict[str, str] = queued_jobs(user)
+        try:
+            queued: Dict[str, str] = queued_jobs(user)
+        except CommandError as error:
+            # Not an empty queue: validating now could sweep jobs still running.
+            failed_polls += 1
+            if failed_polls >= MAX_CONSECUTIVE_POLL_FAILURES:
+                raise
+            logger.warning(
+                "Could not read the queue (%s of %s tolerated): %s",
+                failed_polls,
+                MAX_CONSECUTIVE_POLL_FAILURES - 1,
+                error,
+            )
+            sleep(check_interval)
+            elapsed += check_interval
+            continue
+        failed_polls = 0
         remaining: Dict[str, str] = {
             job_id: reason for job_id, reason in queued.items() if job_id in job_ids
         }
