@@ -108,6 +108,71 @@ def collect_changes(
     return changes
 
 
+def _date_based_log(
+    source_repo: str,
+    remote: str,
+    group: Dict[str, Any],
+    result: Dict[str, Any],
+    fetch_warning: str,
+) -> Dict[str, Any]:
+    """List commits since the baseline's date when it recorded no commit.
+
+    The tested commit is what is listed whenever it is known, not the default
+    branch: a PR branch's own commits are the ones under review, and main may
+    hold commits the branch lacks.
+    """
+    baseline = _mapping(group.get("baseline"))
+    tested_sha = str(_mapping(group.get("tested")).get("commit") or "")
+    date = str(baseline.get("generated") or "")[:10]
+    if not date:
+        result["error"] = (
+            "Baseline manifest has no repository commit and its task "
+            "environment description has no Generated date."
+        )
+        return result
+
+    tested_known = (
+        bool(tested_sha)
+        and _git(source_repo, "cat-file", "-e", f"{tested_sha}^{{commit}}")[0] == 0
+    )
+    if tested_known:
+        log_ref = tested_sha
+        result["note"] = (
+            f"The baseline recorded no commit, so this lists the tested "
+            f"commits since {date}."
+        )
+    else:
+        default_branch = str(group["default_branch"])
+        log_ref = f"{remote}/{default_branch}"
+        if _git(source_repo, "rev-parse", "--verify", log_ref)[0] != 0:
+            log_ref = default_branch
+        if _git(source_repo, "rev-parse", "--verify", log_ref)[0] != 0:
+            result["error"] = f"Default branch {log_ref} is unavailable."
+            return result
+        result["note"] = (
+            f"Neither the baseline nor this run recorded a commit, so this "
+            f"lists {log_ref} since {date}; the code that ran may differ."
+        )
+
+    result["range_type"] = "date-based"
+    log = _git(
+        source_repo,
+        "log",
+        "--first-parent",
+        f"--since={date}",
+        "--format=%H|%cs|%s",
+        log_ref,
+    )
+    if log[0] != 0:
+        result["error"] = log[2].strip() or "Could not read the default branch log."
+        return result
+    result["commits"] = _parse_log(log[1], str(result.get("repository_url") or ""))
+    result["count"] = len(result["commits"])
+    if fetch_warning:
+        result["warning"] = fetch_warning
+    return result
+
+
 def _collect_repository_log(group: Dict[str, Any]) -> Dict[str, Any]:
     """Fetch and list first-parent commits for one repository baseline."""
     source_repo = str(group["source_repo"])
@@ -168,38 +233,7 @@ def _collect_repository_log(group: Dict[str, Any]) -> Dict[str, Any]:
             result["range_type"] = "merge-base"
             result["merge_base"] = start
     else:
-        generated = str(baseline.get("generated") or "")
-        date = generated[:10]
-        if not date:
-            result["error"] = (
-                "Baseline manifest has no repository commit and its task "
-                "environment description has no Generated date."
-            )
-            return result
-        branch_ref = f"{remote}/{group['default_branch']}"
-        if _git(source_repo, "rev-parse", "--verify", branch_ref)[0] != 0:
-            branch_ref = str(group["default_branch"])
-        if _git(source_repo, "rev-parse", "--verify", branch_ref)[0] != 0:
-            result["error"] = f"Default branch {branch_ref} is unavailable."
-            return result
-        result["range_type"] = "date-based"
-        log = _git(
-            source_repo,
-            "log",
-            "--first-parent",
-            f"--since={date}",
-            "--format=%H|%cs|%s",
-            branch_ref,
-        )
-        start = ""
-        if log[0] != 0:
-            result["error"] = log[2].strip() or "Could not read the default branch log."
-            return result
-        result["commits"] = _parse_log(log[1], str(result.get("repository_url") or ""))
-        result["count"] = len(result["commits"])
-        if fetch_warning:
-            result["warning"] = fetch_warning
-        return result
+        return _date_based_log(source_repo, remote, group, result, fetch_warning)
 
     log = _git(
         source_repo,

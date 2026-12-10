@@ -314,6 +314,39 @@ def test_export_failure_does_not_abort_the_run(monkeypatch, tmp_path) -> None:
     assert not os.path.exists(tmp_path / "x.yml")
 
 
+def test_ilamb_is_described_but_not_given_an_environment_command() -> None:
+    # It runs in the cfg's default environment, E3SM-Unified, and its template
+    # has no environment_commands of its own. Giving it one would change every
+    # generated cfg; leaving it out of the descriptions made "changes since the
+    # baseline" show ILAMB going from a version to unknown.
+    machine = MACHINE_PROFILES["chrysalis"]
+
+    generation = environments.environments_by_task({}, machine)
+    description = environments.environments_by_task(
+        {}, machine, include_default_environment=True
+    )
+
+    assert "ilamb" not in generation
+    assert "livvkit" in generation
+    assert description["ilamb"].env_type == ENV_TYPE_UNIFIED
+    assert set(description) == set(generation) | {"ilamb"}
+
+
+def test_a_failed_reexport_keeps_the_exports_the_run_already_has(
+    monkeypatch, tmp_path
+) -> None:
+    # The environment is gone when an old run's report is re-rendered; its
+    # export is what baseline mode rebuilds from.
+    monkeypatch.setattr(provenance, "run_command", lambda *a, **k: "")
+    environment = Environment("zppy", ENV_TYPE_DEV, "my-env", "activate")
+    destination = tmp_path / "environments" / "zppy.yml"
+    destination.parent.mkdir()
+    destination.write_text(EXPORTED)
+
+    assert provenance.export_environment_file(environment, str(destination)) == ""
+    assert destination.read_text() == EXPORTED
+
+
 def test_env_types_are_the_three_documented_modes() -> None:
     assert set(environments.ENV_TYPES) == {
         ENV_TYPE_DEV,

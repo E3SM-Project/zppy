@@ -125,6 +125,49 @@ def test_missing_baseline_sha_uses_generated_date(tmp_path: Path) -> None:
     assert [entry["subject"] for entry in result["commits"]] == ["After baseline"]
 
 
+def test_date_based_changes_list_the_tested_commits_not_the_default_branch(
+    tmp_path: Path,
+) -> None:
+    # A PR branch's own commits are what is under review. Listing main since the
+    # date left them out and listed main commits the branch does not contain.
+    repo, _remote = _new_repo(tmp_path)
+    _commit(repo, "Before baseline", "2020-01-01T00:00:00Z", "old", "old")
+    _git(repo, "push", "-u", "upstream", "main")
+    _git(repo, "checkout", "-b", "feature")
+    tested = _commit(repo, "Feature change", "2022-01-01T00:00:00Z", "feat", "feat")
+    _git(repo, "checkout", "main")
+    _commit(repo, "Main-only change", "2022-06-01T00:00:00Z", "main", "main")
+    _git(repo, "push", "upstream", "main")
+
+    result = changes.collect_changes(
+        _status("", tested), {"zppy": str(repo)}, str(tmp_path / "envs")
+    )[0]
+
+    assert result["range_type"] == "date-based"
+    assert [entry["subject"] for entry in result["commits"]] == ["Feature change"]
+    assert "tested commits since" in result["note"]
+
+
+def test_date_based_changes_say_when_only_the_default_branch_is_known(
+    tmp_path: Path,
+) -> None:
+    repo, _remote = _new_repo(tmp_path)
+    _commit(repo, "After baseline", "2022-01-01T00:00:00Z", "new", "new")
+    _git(repo, "push", "-u", "upstream", "main")
+
+    result = changes._collect_repository_log(
+        {
+            "source_repo": str(repo),
+            "default_branch": "main",
+            "baseline": {"commit": "", "generated": "2021-01-01T00:00:00"},
+            "tested": {"commit": ""},
+        }
+    )
+
+    assert [entry["subject"] for entry in result["commits"]] == ["After baseline"]
+    assert "the code that ran may differ" in result["note"]
+
+
 def test_unified_task_reports_package_version_change(tmp_path: Path) -> None:
     baseline_dir = tmp_path / "baseline"
     env_dir = tmp_path / "envs"

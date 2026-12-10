@@ -65,14 +65,14 @@ from tests.cfg_suite.layout import (
 from tests.cfg_suite.params import (
     DEFAULT_CFGS_TO_RUN,
     DEFAULT_TASKS_TO_RUN,
+    FRAMEWORK_TEST_PATTERNS,
     IMAGE_HELPER_TEST_FILES,
     REPO_SPECS,
     REPO_SPECS_BY_NAME,
     SUITE_ROOT_DIRNAME,
     UNIFIED_ENV_LABEL,
     ZPPY_INTERFACES_UNIT_TESTS,
-    ZPPY_TASK_UNIT_TESTS,
-    ZPPY_UNIT_TESTS,
+    ZPPY_UNIT_TEST_PATTERN,
     MachineProfile,
     RepoSpec,
     generated_cfg_path,
@@ -380,6 +380,9 @@ def _start_run(args: argparse.Namespace) -> _Run:
         }
     )
     args.baseline_overrides = baseline_overrides
+    resumed_past_prepare: bool = bool(args.tag) and args.start_stage != "prepare"
+    if resumed_past_prepare:
+        _reject_changed_selections(args, status, baseline_overrides)
     tasks, _ = expand_task_selection(selected_tasks)
     run = _Run(
         args=args,
@@ -409,7 +412,13 @@ def _start_run(args: argparse.Namespace) -> _Run:
             "output_dir": layout.output,
             "worktree_root": run.worktree_root,
             "configuration": _effective_configuration(args, run.cfgs, run.tasks),
-            "pin_dependencies": list(args.pin_dependencies),
+            # Pins are applied in prepare. A resumed run keeps what it applied,
+            # whatever this command line says.
+            "pin_dependencies": (
+                _string_list(status.get("pin_dependencies"))
+                if resumed_past_prepare
+                else list(args.pin_dependencies)
+            ),
             "unified_load_script": args.unified_load_script,
             "baseline_overrides": baseline_overrides,
         }
@@ -418,12 +427,100 @@ def _start_run(args: argparse.Namespace) -> _Run:
     return run
 
 
+def _reject_changed_selections(
+    args: argparse.Namespace,
+    status: Dict[str, object],
+    baseline_overrides: Dict[str, str],
+) -> None:
+    """Refuse to change, when resuming, what ``prepare`` already acted on.
+
+    Environments, baselines and pins are resolved in ``prepare``. A cfg, task,
+    baseline or environment type added afterwards would be missing from all of
+    them -- a new task would run with the placeholder environment command -- so
+    changing one means a new run, or resuming at ``prepare``.
+
+    Raises
+    ------
+    ValueError
+        If a selection given now differs from the one the run recorded.
+    """
+    recorded_cfgs: List[str] = _string_list(status.get("cfgs"))
+    recorded_tasks: List[str] = _string_list(status.get("selected_tasks"))
+    recorded_baselines: Dict[str, str] = {
+        str(key): str(tag)
+        for key, tag in _mapping(status.get("baseline_overrides")).items()
+    }
+    recorded_envs: Dict[str, str] = {
+        name: str(_mapping(entry).get("environment_type") or "")
+        for name, entry in _mapping(status.get("repos")).items()
+    }
+    changes: List[str] = []
+    if args.cfgs and sorted(args.cfgs) != sorted(recorded_cfgs):
+        changes.append("--cfg")
+    if args.tasks and sorted(args.tasks) != sorted(recorded_tasks):
+        changes.append("--task")
+    if args.baseline and baseline_overrides != recorded_baselines:
+        changes.append("--baseline")
+    if any(
+        recorded_envs.get(name) and recorded_envs[name] != env_type
+        for name, env_type in args.env_types.items()
+    ):
+        changes.append("--env-type")
+    if args.pin_dependencies and sorted(args.pin_dependencies) != sorted(
+        _string_list(status.get("pin_dependencies"))
+    ):
+        changes.append("--pin")
+    if changes:
+        raise ValueError(
+            f"{', '.join(changes)} differs from what run {args.tag!r} recorded, and "
+            "environments, baselines and pins are resolved in prepare. Start a new "
+            "run, or resume with --start-stage prepare."
+        )
+
+
+def _recorded_checkouts(run: _Run) -> List[Checkout]:
+    """Rebuild this run's worktrees from ``status.json``.
+
+    ``run.checkouts`` is only filled by ``prepare``, so a run resumed at a later
+    stage would otherwise never remove them. Only worktrees under the run's own
+    worktree root are returned.
+    """
+    checkouts: List[Checkout] = []
+    root: str = os.path.join(run.worktree_root, "")
+    for name, entry in _mapping(run.status.get("repos")).items():
+        recorded = _mapping(entry)
+        path: str = str(recorded.get("worktree") or "")
+        source: str = str(recorded.get("source_repo") or "")
+        if not (path and source and os.path.isdir(path) and path.startswith(root)):
+            continue
+        checkouts.append(
+            Checkout(
+                name=name,
+                source_repo=source,
+                path=path,
+                sha=str(recorded.get("sha") or ""),
+                short_sha=str(recorded.get("sha") or "")[:8],
+                branch=str(recorded.get("branch") or ""),
+                remote="",
+            )
+        )
+    return checkouts
+
+
 def run_cfg_suite(run: _Run) -> int:
     """Drive every requested stage, always leaving a status file behind."""
     status = run.status
     stages: List[str] = _stages_to_run(run.args.start_stage, run.args.stop_after)
     if "prepare" not in stages:
         run.environments = _environments_from_status(run)
+
+    # An error from an earlier attempt must not survive a resume that passes.
+    status.pop("error", None)
+    # Written before any stage runs, so a run that dies early -- a bad option, a
+    # kill during a long solve -- still has a status.json: --tag can resume it,
+    # and it gets a report.
+    status.setdefault("stage", "created")
+    run.write_status()
 
     current: str = stages[0]
     try:
@@ -438,7 +535,7 @@ def run_cfg_suite(run: _Run) -> int:
         logger.error("%s", error)
         status["stage"] = error.stage
         status["error"] = str(error)
-    except (CommandError, OSError) as error:
+    except (CommandError, OSError, ValueError) as error:
         logger.error("Stage %s failed: %s", current, error)
         status["stage"] = _FAILURE_FOR_STAGE.get(current, "validation_failed")
         status["error"] = str(error)
@@ -453,18 +550,24 @@ def run_cfg_suite(run: _Run) -> int:
 
     failed: bool = str(status.get("stage")) in FAILURE_STAGES
     # Only a finished, passing run gives up its worktrees. One stopped early
-    # with --stop-after needs them to resume.
-    if (
-        run.checkouts
-        and status.get("stage") == "passed"
-        and not run.args.keep_worktrees
-    ):
-        remove_checkouts(run.checkouts)
-    elif run.checkouts:
+    # with --stop-after needs them to resume. A run resumed at a later stage has
+    # no checkouts in memory, so they come from status.json.
+    checkouts: List[Checkout] = run.checkouts or _recorded_checkouts(run)
+    if checkouts and status.get("stage") == "passed" and not run.args.keep_worktrees:
+        remove_checkouts(checkouts)
+    elif checkouts:
         logger.info(
             "Leaving %s worktrees in place under %s",
-            len(run.checkouts),
+            len(checkouts),
             run.worktree_root,
+        )
+    if status.get("stage") == "passed":
+        # Not removed automatically: the job logs here are what a later failure
+        # would be debugged from, and this space is not purged.
+        logger.info(
+            "Scratch output for this run remains under %s; remove it once it is "
+            "not needed.",
+            run.scratch_dir,
         )
 
     return 1 if failed else 0
@@ -508,6 +611,7 @@ def _stage_prepare(run: _Run) -> None:
                     "sha": zppy_checkout.sha,
                     "branch": zppy_checkout.branch,
                     "worktree": zppy_checkout.path,
+                    "source_repo": zppy_checkout.source_repo,
                     "environment_type": ENV_TYPE_UNIFIED,
                 }
             else:
@@ -544,6 +648,7 @@ def _stage_prepare(run: _Run) -> None:
             "sha": checkout.sha,
             "branch": checkout.branch,
             "worktree": checkout.path,
+            "source_repo": checkout.source_repo,
             "environment": environment.name,
             "environment_type": environment.env_type,
             "environment_source": environment_file or spec.env_file(),
@@ -817,9 +922,8 @@ def _run_unit_tests(run: _Run) -> None:
     by_name: Dict[str, Checkout] = {
         checkout.name: checkout for checkout in run.checkouts
     }
-    targets_by_repo: Dict[str, Set[str]] = {"zppy": set(ZPPY_UNIT_TESTS)}
+    targets_by_repo: Dict[str, Set[str]] = {"zppy": {ZPPY_UNIT_TEST_PATTERN}}
     for task in run.tasks:
-        targets_by_repo["zppy"].update(ZPPY_TASK_UNIT_TESTS.get(task, ()))
         spec = repo_for_task(task)
         if spec is not None:
             targets_by_repo.setdefault(spec.name, set()).update(
@@ -833,10 +937,20 @@ def _run_unit_tests(run: _Run) -> None:
         if checkout is None:
             continue  # Running from E3SM-Unified; there is no worktree to test.
         # No shell runs these commands, so globs are expanded here.
+        excluded: Set[str] = (
+            {
+                path
+                for pattern in FRAMEWORK_TEST_PATTERNS
+                for path in glob.glob(os.path.join(checkout.path, pattern))
+            }
+            if repo_name == "zppy"
+            else set()
+        )
         targets: List[str] = sorted(
             os.path.relpath(path, checkout.path)
             for target in repo_targets
             for path in glob.glob(os.path.join(checkout.path, target))
+            if path not in excluded
         )
         if not targets:
             logger.warning("%s: no selected unit tests were found; skipping", repo_name)
@@ -879,7 +993,9 @@ def _write_env_descriptions(run: _Run) -> None:
     run.status["environment_snapshots_prepare"] = snapshots
 
     for task, environment in sorted(
-        environments_by_task(run.environments, run.machine).items()
+        environments_by_task(
+            run.environments, run.machine, include_default_environment=True
+        ).items()
     ):
         if task not in run.tasks:
             continue
@@ -1355,7 +1471,7 @@ def _refresh_environment_snapshots(run: _Run) -> None:
             )
 
     for task, environment in environments_by_task(
-        run.environments, run.machine
+        run.environments, run.machine, include_default_environment=True
     ).items():
         if task not in run.tasks:
             continue
@@ -1711,9 +1827,15 @@ def _read_config(path: str) -> Dict[str, object]:
         if key not in _CONFIG_DESTINATIONS:
             raise ValueError(f"Unknown configuration key: {key}")
 
+    # An empty value means "use the default". The example config ships many keys
+    # empty, and passing "" on would replace a real default: an empty
+    # conda_profile gives every dev environment `source ; conda activate`, an empty
+    # account drops --account from the image checker job, and an empty repo_root
+    # makes repository paths relative.
     return {
         _CONFIG_DESTINATIONS[key]: _parse_config_value(key, raw.strip())
         for key, raw in section.items()
+        if raw.strip()
     }
 
 

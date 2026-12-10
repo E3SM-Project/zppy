@@ -65,23 +65,15 @@ DEFAULT_TASKS_TO_RUN: Tuple[str, ...] = (
 
 # The harness always exercises zppy's CLI and config utilities. Task-specific
 # tests are added only for requested tasks and their dependencies.
-ZPPY_UNIT_TESTS: Tuple[str, ...] = (
-    "tests/test_zppy_main.py",
-    "tests/test_zppy_provenance.py",
-    "tests/test_zppy_utils.py",
+# Every zppy unit test runs, whatever tasks are selected: they take seconds, and a
+# fixed list goes stale silently whenever a test file is added.
+ZPPY_UNIT_TEST_PATTERN: str = "tests/test_*.py"
+# These test this harness, not the code under test, and need none of its
+# environments.
+FRAMEWORK_TEST_PATTERNS: Tuple[str, ...] = (
+    "tests/test_cfg_suite_*.py",
+    "tests/test_weekly_cfgs.py",
 )
-ZPPY_TASK_UNIT_TESTS: Dict[str, Tuple[str, ...]] = {
-    "climo": (),
-    "ts": (),
-    "e3sm_to_cmip": ("tests/test_zppy_e3sm_to_cmip.py",),
-    "tc_analysis": (),
-    "e3sm_diags": ("tests/test_zppy_e3sm_diags.py",),
-    "mpas_analysis": (),
-    "global_time_series": ("tests/test_zppy_global_time_series.py",),
-    "ilamb": ("tests/test_zppy_ilamb.py",),
-    "livvkit": ("tests/test_zppy_livvkit.py",),
-    "pcmdi_diags": ("tests/test_zppy_pcmdi_diags.py",),
-}
 ZPPY_INTERFACES_UNIT_TESTS: Dict[str, Tuple[str, ...]] = {
     "global_time_series": ("tests/unit/global_time_series",),
     "pcmdi_diags": ("tests/unit/pcmdi_diags",),
@@ -239,6 +231,14 @@ REPO_SPECS_BY_NAME: Dict[str, RepoSpec] = {spec.name: spec for spec in REPO_SPEC
 
 # Tasks run from the E3SM-Unified environment rather than a dev environment.
 UNIFIED_ONLY_TASKS: Tuple[str, ...] = ("livvkit",)
+
+# Tasks with no repository that run in the cfg's default environment, E3SM-Unified,
+# without an environment_commands of their own in the generated cfg. Unlike
+# UNIFIED_ONLY_TASKS they are not given one -- the templates have none for them,
+# and adding one would change every generated cfg -- but they still get an
+# environment description, so "changes since the baseline" can compare their
+# Unified package versions instead of reporting them as unknown.
+DEFAULT_ENVIRONMENT_TASKS: Tuple[str, ...] = ("ilamb",)
 
 # What an environment comparison calls E3SM-Unified, for the tasks that run in it.
 UNIFIED_ENV_LABEL: str = "e3sm_unified"

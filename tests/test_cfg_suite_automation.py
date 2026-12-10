@@ -853,12 +853,12 @@ def fake_prepare(tmp_path, monkeypatch: pytest.MonkeyPatch):
         path = os.path.join(str(tmp_path / "wt"), name)
         os.makedirs(os.path.join(path, "tests"), exist_ok=True)
         for test_file in (
-            *automation.ZPPY_UNIT_TESTS,
-            *(
-                test
-                for tests in automation.ZPPY_TASK_UNIT_TESTS.values()
-                for test in tests
-            ),
+            "tests/test_zppy_main.py",
+            "tests/test_zppy_e3sm_to_cmip.py",
+            "tests/test_zppy_e3sm_diags.py",
+            "tests/test_sections.py",
+            "tests/test_cfg_suite_report.py",
+            "tests/test_weekly_cfgs.py",
             *automation.IMAGE_HELPER_TEST_FILES,
         ):
             target = Path(path, test_file)
@@ -1191,8 +1191,13 @@ def test_prepare_builds_and_tests_only_task_repositories(
     assert set(status["repos"]) == {"zppy", "e3sm_to_cmip"}
     pytest_runs = [args for args in fake_prepare if "pytest" in args]
     zppy_run = next(args for args in pytest_runs if "tests/test_zppy_main.py" in args)
+    # Every zppy unit test runs whatever the task, so a new file is never missed.
     assert "tests/test_zppy_e3sm_to_cmip.py" in zppy_run
-    assert "tests/test_zppy_e3sm_diags.py" not in zppy_run
+    assert "tests/test_zppy_e3sm_diags.py" in zppy_run
+    assert "tests/test_sections.py" in zppy_run
+    # The framework's own tests check the harness, not the code under test.
+    assert "tests/test_cfg_suite_report.py" not in zppy_run
+    assert "tests/test_weekly_cfgs.py" not in zppy_run
     assert not any("tests/unit" in arg for args in pytest_runs for arg in args)
     # And it runs in zppy's own environment.
     assert zppy_run[:5] == [
@@ -1207,15 +1212,11 @@ def test_prepare_builds_and_tests_only_task_repositories(
 def test_unit_test_globs_are_expanded(
     tmp_path, fake_prepare, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(
-        automation, "ZPPY_UNIT_TESTS", ("tests/test_one.py", "tests/test_two.py")
-    )
-
     assert _cli(tmp_path, "--stop-after", "prepare") == 0
 
     pytest_runs = [args for args in fake_prepare if "pytest" in args]
-    zppy_run = next(args for args in pytest_runs if "tests/test_one.py" in args)
-    assert "tests/test_two.py" in zppy_run
+    zppy_run = next(args for args in pytest_runs if "tests/test_zppy_main.py" in args)
+    assert "tests/test_sections.py" in zppy_run
     assert not any("*" in arg for args in pytest_runs for arg in args)
 
 
@@ -1572,3 +1573,211 @@ def test_a_scratch_failure_leaves_no_run_directory_behind(
     with pytest.raises(ValueError, match="cannot create scratch"):
         automation._start_run(args)
     assert not (tmp_path / "shared" / "runs").exists()
+
+
+def _seed_run(tmp_path: Path, **recorded: object) -> None:
+    run_root = tmp_path / "shared" / "runs" / "tag"
+    run_root.mkdir(parents=True, exist_ok=True)
+    (run_root / "status.json").write_text(
+        json.dumps({"created_at": "2026-09-01T00:00:00+00:00", **recorded})
+    )
+
+
+@pytest.mark.parametrize(
+    "argv, flag",
+    [
+        (["--task", "livvkit"], "--task"),
+        (["--cfg", "weekly_bundles"], "--cfg"),
+        (["--baseline", "e3sm_diags=other"], "--baseline"),
+        (["--env-type", "e3sm_diags=unified"], "--env-type"),
+        (["--pin", "numpy=2.0"], "--pin"),
+    ],
+)
+def test_a_resume_cannot_change_what_prepare_already_resolved(
+    tmp_path, argv: List[str], flag: str
+) -> None:
+    # Environments, baselines and pins come from prepare. A task added afterwards
+    # would run with the placeholder environment command.
+    _seed_run(
+        tmp_path,
+        cfgs=["weekly_comprehensive_v3"],
+        selected_tasks=["e3sm_diags"],
+        baseline_overrides={},
+        pin_dependencies=[],
+        repos={"e3sm_diags": {"environment_type": "dev"}},
+    )
+
+    with pytest.raises(ValueError, match=flag):
+        _make_run(tmp_path, ["--start-stage", "submit", *argv])
+
+
+def test_a_resume_may_repeat_what_it_recorded(tmp_path) -> None:
+    _seed_run(
+        tmp_path,
+        cfgs=["weekly_comprehensive_v3"],
+        selected_tasks=["e3sm_diags"],
+        repos={"e3sm_diags": {"environment_type": "dev"}},
+    )
+    run = _make_run(
+        tmp_path,
+        [
+            "--start-stage",
+            "submit",
+            "--cfg",
+            "weekly_comprehensive_v3",
+            "--task",
+            "e3sm_diags",
+            "--env-type",
+            "e3sm_diags=dev",
+        ],
+    )
+    assert run.cfgs == ["weekly_comprehensive_v3"]
+
+
+def test_resuming_at_prepare_may_change_the_selection(tmp_path) -> None:
+    _seed_run(tmp_path, cfgs=["weekly_comprehensive_v3"], selected_tasks=["e3sm_diags"])
+    run = _make_run(tmp_path, ["--start-stage", "prepare", "--task", "livvkit"])
+    assert run.selected_tasks == ["livvkit"]
+
+
+def test_a_resume_keeps_the_pins_that_were_applied(tmp_path) -> None:
+    # They used to be overwritten from the resumed command line, so the report
+    # showed no pins beside the applied ones.
+    _seed_run(tmp_path, pin_dependencies=["numpy=2.0"], applied_pins={"numpy": "2.0"})
+    run = _make_run(tmp_path, ["--start-stage", "submit"])
+    assert run.status["pin_dependencies"] == ["numpy=2.0"]
+
+
+def test_empty_config_values_leave_the_defaults_alone(tmp_path) -> None:
+    # The example config ships many keys empty. An empty value used to replace
+    # the default, so conda_profile = made every dev environment `source ;`.
+    config = tmp_path / "run.cfg"
+    config.write_text(
+        "[cfg_suite]\n"
+        "machine = chrysalis\n"
+        "conda_profile =\n"
+        "account =\n"
+        "repo_root =\n"
+        "cfg =\n"
+        "solver =\n"
+        "unified_load_script =\n"
+    )
+    plain = automation._build_parser().parse_args(["--machine", "chrysalis"])
+
+    configured = automation._build_parser(
+        automation._read_config(str(config))
+    ).parse_args([])
+
+    for name in ("conda_profile", "account", "repo_root", "solver", "cfgs"):
+        assert getattr(configured, name) == getattr(plain, name), name
+    assert configured.account
+    assert configured.conda_profile
+
+
+def test_a_config_value_that_is_given_still_wins(tmp_path) -> None:
+    config = tmp_path / "run.cfg"
+    config.write_text("[cfg_suite]\nmachine = chrysalis\naccount = other\n")
+    args = automation._build_parser(automation._read_config(str(config))).parse_args([])
+    assert args.account == "other"
+
+
+def test_a_new_run_has_a_status_file_before_any_stage_runs(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A ValueError out of the first stage used to leave a run directory with no
+    # status.json: no report, --tag refused to resume it, and the tag was used.
+    def refuse(run: automation._Run) -> None:
+        raise ValueError("Baseline override must be a run tag, got 'a/b'")
+
+    monkeypatch.setattr(
+        automation,
+        "_STAGE_FUNCTIONS",
+        {**automation._STAGE_FUNCTIONS, "prepare": refuse},
+    )
+    run = _make_run(tmp_path, ["--stop-after", "prepare"])
+
+    assert automation.run_cfg_suite(run) == 1
+
+    status = json.loads((Path(run.layout.root) / "status.json").read_text())
+    assert status["stage"] == "prepare_failed"
+    assert "run tag" in status["error"]
+    assert (Path(run.layout.root) / "cfg-suite-report.md").is_file()
+
+
+def test_an_old_error_does_not_survive_a_resume_that_passes(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = _make_run(
+        tmp_path,
+        ["--start-stage", "report"],
+        status={"stage": "submission_failed", "error": "zppy exploded"},
+    )
+    monkeypatch.setattr(automation, "_stage_report", lambda run, stages: None)
+    run.status["stage"] = "validate"
+
+    automation.run_cfg_suite(run)
+
+    assert "error" not in run.status
+
+
+def test_a_run_resumed_past_prepare_still_removes_its_worktrees(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = _make_run(
+        tmp_path,
+        ["--start-stage", "report", "--scratch-root", str(tmp_path / "scratch")],
+    )
+    inside = Path(run.worktree_root) / "zppy"
+    outside = tmp_path / "elsewhere"
+    inside.mkdir(parents=True)
+    outside.mkdir()
+    run.status["repos"] = {
+        "zppy": {
+            "worktree": str(inside),
+            "source_repo": "/clone/zppy",
+            "sha": "a" * 40,
+        },
+        # Not under this run's worktree root: never removed.
+        "e3sm_diags": {"worktree": str(outside), "source_repo": "/clone/e3sm_diags"},
+        # No recorded source clone: nothing to remove it with.
+        "mpas_analysis": {"worktree": str(inside)},
+    }
+    removed: List[str] = []
+    monkeypatch.setattr(
+        automation,
+        "remove_checkouts",
+        lambda checkouts: removed.extend(c.path for c in checkouts),
+    )
+    monkeypatch.setattr(automation, "_stage_report", lambda run, stages: None)
+    run.status["stage"] = "passed"
+
+    automation.run_cfg_suite(run)
+
+    assert removed == [str(inside)]
+
+
+def test_a_resumed_run_keeps_its_worktrees_when_asked(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = _make_run(
+        tmp_path,
+        [
+            "--start-stage",
+            "report",
+            "--keep-worktrees",
+            "--scratch-root",
+            str(tmp_path / "scratch"),
+        ],
+    )
+    inside = Path(run.worktree_root) / "zppy"
+    inside.mkdir(parents=True)
+    run.status["repos"] = {"zppy": {"worktree": str(inside), "source_repo": "/c"}}
+    monkeypatch.setattr(
+        automation,
+        "remove_checkouts",
+        lambda checkouts: pytest.fail("worktrees should be kept"),
+    )
+    monkeypatch.setattr(automation, "_stage_report", lambda run, stages: None)
+    run.status["stage"] = "passed"
+
+    automation.run_cfg_suite(run)

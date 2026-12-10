@@ -19,8 +19,8 @@ same place on each machine::
     python -m tests.cfg_suite.seed_baseline --machine perlmutter \\
         --unified-version 1.14.0 --date 2026-12-09
 
-Use a frozen copy of the expected results as ``--source``, not a directory the
-old update scripts still overwrite. By default the run links to ``--source``, so
+Use a frozen copy of the expected results as ``--source``, not a directory that
+is still being overwritten. By default the run links to ``--source``, so
 deleting ``--source`` deletes the baseline; ``--copy`` makes it independent.
 """
 
@@ -41,9 +41,11 @@ from tests.cfg_suite.layout import (
     SETTINGS_BASELINE_NAMES,
     RunLayout,
     baseline_link,
+    baseline_overrides,
     baselines_root,
     run_layout,
     shared_root,
+    write_baseline_overrides,
 )
 from tests.cfg_suite.params import MACHINE_PROFILES, TASK_NAMES
 from tests.integration.weekly_cfgs import WEEKLY_CFGS, checker_name
@@ -223,6 +225,12 @@ def seed_baseline(
         raise
 
     _point_link(root, channel, layout.root)
+    if baseline_overrides(root, channel):
+        # A whole-run promote clears per-task overrides, and so does this: left
+        # in place, they would keep pointing selected tasks at runs the new
+        # baseline was meant to replace.
+        write_baseline_overrides(root, {}, channel)
+        logger.info("Cleared the per-task overrides of channel %s", channel)
     for cfg in skipped:
         logger.warning(
             "No expected results for %s in %s; it will be reported as not compared",

@@ -43,6 +43,42 @@ def test_compare(tmp_path):
     assert mismatched_images == ["CRU-TREFHT-ANN-land_60S90N"]
 
 
+def test_a_missing_image_keeps_the_baselines_picture_for_the_review_page(
+    tmp_path: Path,
+) -> None:
+    # The page links <name>_expected.png, which only a comparison wrote.
+    expected = tmp_path / "expected" / "task" / "plot.png"
+    expected.parent.mkdir(parents=True)
+    expected.write_bytes(_png())
+    diff_dir = tmp_path / "diff"
+    missing: List[str] = []
+
+    image_checker._compare_actual_and_expected(
+        missing,
+        [],
+        "task/plot.png",
+        str(tmp_path / "actual" / "task" / "plot.png"),  # not produced
+        str(expected),
+        str(diff_dir),
+    )
+
+    assert missing == ["task/plot.png"]
+    assert (diff_dir / "task" / "plot.png_expected.png").read_bytes() == _png()
+    assert not (diff_dir / "task" / "plot.png_actual.png").exists()
+
+
+def test_a_missing_image_with_no_baseline_file_writes_nothing(tmp_path: Path) -> None:
+    image_checker._compare_actual_and_expected(
+        [],
+        [],
+        "task/plot.png",
+        str(tmp_path / "actual.png"),
+        str(tmp_path / "expected.png"),
+        str(tmp_path / "diff"),
+    )
+    assert not (tmp_path / "diff").exists()
+
+
 def test_a_task_marked_not_compared_is_not_compared_but_is_reported(
     tmp_path: Path, monkeypatch: Any
 ) -> None:

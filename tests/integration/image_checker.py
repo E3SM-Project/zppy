@@ -669,6 +669,7 @@ def _compare_actual_and_expected(
 
     if comparison.severity == image_severity.MISSING:
         missing_images.append(image_name)
+        _save_expected_image(image_name, path_to_expected_png, diff_dir)
         return
 
     if not comparison.needs_review:
@@ -681,6 +682,20 @@ def _compare_actual_and_expected(
     _save_comparison_images(
         image_name, path_to_actual_png, path_to_expected_png, diff_dir
     )
+
+
+def _save_expected_image(image_name, path_to_expected_png, diff_dir) -> None:
+    """Keep the baseline's image for one that this run did not produce.
+
+    The review page's Expected panel links ``<name>_expected.png``, which only
+    a comparison used to write, so for a missing image a reviewer could not see
+    which plot had disappeared.
+    """
+    if not os.path.isfile(path_to_expected_png):
+        return
+    destination = os.path.join(diff_dir, f"{image_name}_expected.png")
+    os.makedirs(os.path.dirname(destination), exist_ok=True)
+    shutil.copy(path_to_expected_png, destination)
 
 
 def _save_comparison_images(

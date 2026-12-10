@@ -163,6 +163,34 @@ def test_an_unpushed_branch_resolves_locally(monkeypatch: pytest.MonkeyPatch) ->
     ]
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        "fatal: unable to access 'https://github.com/E3SM-Project/zppy/': Could not resolve host",
+        "git@github.com: Permission denied (publickey).",
+        "ssh: connect to host github.com port 22: Connection timed out",
+    ],
+)
+def test_a_fetch_failure_is_not_answered_from_a_stale_local_branch(
+    monkeypatch: pytest.MonkeyPatch, message: str
+) -> None:
+    # An upstream outage during a cron run used to test the local main with only
+    # a warning.
+    calls: List[List[str]] = []
+
+    def run(args: Sequence[str], **kwargs) -> str:
+        calls.append(list(args))
+        if "fetch" in args:
+            raise CommandError(args, 128, message)
+        return "c" * 40
+
+    monkeypatch.setattr(worktrees, "run_command", run)
+
+    with pytest.raises(CommandError, match="128"):
+        worktrees.resolve_sha("/repo", "main", remote="upstream")
+    assert not any("rev-parse" in call for call in calls)
+
+
 def test_a_branch_on_neither_side_raises_the_fetch_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

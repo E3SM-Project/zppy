@@ -11,6 +11,7 @@ import glob
 import json
 import logging
 import os
+import re
 import shutil
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -266,16 +267,34 @@ def run_pytest_files(
 
 
 def summarize_severities(results_dir: str) -> "OrderedDict[str, int]":
-    """Count image comparisons by severity across every ``image_scores.json``.
+    """Count image comparisons by severity across the newest ``image_scores.json``.
 
     Severities are reported in ``SEVERITY_ORDER`` so two runs' reports line up,
-    and every severity appears even at zero.
+    and every severity appears even at zero. A rerun writes ``_tryN`` beside the
+    first attempt, so only each task's newest attempt is counted, as the viewer
+    and the summary do; counting every attempt would double a re-entered
+    validate's totals.
     """
     counts: "OrderedDict[str, int]" = OrderedDict(
         (severity, 0) for severity in SEVERITY_ORDER
     )
     pattern: str = os.path.join(results_dir, "**", "image_scores.json")
-    for scores_file in sorted(glob.glob(pattern, recursive=True)):
+    newest: Dict[Tuple[str, str, str], Tuple[float, str]] = {}
+    for scores_file in glob.glob(pattern, recursive=True):
+        task_dir: str = os.path.dirname(scores_file)
+        attempt_dir: str = os.path.dirname(task_dir)
+        key = (
+            os.path.dirname(attempt_dir),
+            re.sub(r"_try\d+$", "", os.path.basename(attempt_dir)),
+            os.path.basename(task_dir),
+        )
+        try:
+            modified: float = os.path.getmtime(scores_file)
+        except OSError:
+            continue
+        if key not in newest or modified >= newest[key][0]:
+            newest[key] = (modified, scores_file)
+    for _, scores_file in sorted(newest.values(), key=lambda item: item[1]):
         try:
             with open(scores_file, encoding="utf-8") as stream:
                 entries = json.load(stream)

@@ -33,10 +33,14 @@ Unified supplies the dependencies without being modified. The environment you
 start the run from only needs Python and ``mache``.
 
 ``prepare``
-    Resolves each repository's branch to an immutable commit, checks that commit
+    Resolves each repository's branch to an immutable commit (the remote's, or,
+    for a branch the remote does not have, the local one; a fetch that fails for
+    any other reason, such as the network, is an error rather than a fallback to
+    a possibly stale local copy), checks that commit
     out into a detached worktree, builds or selects its environment, applies any
     requested dependency pins, and runs the unit tests that gate the run
-    (``zppy``, ``zppy-interfaces``, and the tests covering the image checker
+    (every zppy ``tests/test_*.py`` except the framework's own,
+    ``zppy-interfaces`` for its tasks, and the tests covering the image checker
     itself), recording each repository's tests and result for the report.
     Records which baseline the run compares against, and writes one
     ``env_description.txt`` per task and a ``manifest.json`` for the run.
@@ -140,6 +144,16 @@ On Perlmutter the root is ``/global/cfs/cdirs/e3sm/www/zppy_complete_run``.
 Compy grants no write access to ``/compyfs/www``, so it has no default: pass
 ``--shared-root`` with a directory a maintainer has provisioned.
 
+Nothing in the code sets permissions, so the shared root has to be set up so that
+every maintainer can write to it, and prune what others made. On Chrysalis that
+comes from default group ACLs on the directory. On Perlmutter, create
+``zppy_complete_run`` with group ``e3sm``, group-writable and setgid
+(``chmod 2775``), so runs inherit the group, and world-readable (``o+rx`` on
+every directory, ``o+r`` on files) because the web portal serves reports and
+image diffs from it. A umask of ``007`` makes everything the suite creates
+unreadable to the portal; use ``umask 002`` in the shell that runs it. A seeded
+baseline, and the frozen results it links to, need the same group access.
+
 Your checkouts are never modified
 ---------------------------------
 
@@ -158,7 +172,11 @@ Because the run works from a throwaway worktree, anything ``zppy`` writes inside
 its own repository (``test_images_summary.md``, ``images_logs/``, the generated
 cfgs) is copied into ``runs/<tag>/artifacts/`` before cleanup. Worktrees are
 **kept** when a run does not pass, so there is always something to inspect, and
-when it was stopped early with ``--stop-after``, so it can be resumed.
+when it was stopped early with ``--stop-after``, so it can be resumed. A run
+resumed at a later stage that then passes removes them too, found from
+``status.json``. The scratch output is never removed automatically: its job logs
+are what a later failure is debugged from, and that space is not purged, so the
+run logs where it is and leaves removing it to you.
 
 Before you start
 ================
@@ -361,7 +379,9 @@ environment testing.
 The ``--config`` INI has a single ``[cfg_suite]`` section. Its keys are the
 long option names with underscores (for example, ``env_type`` and
 ``pin_dependencies``); list values are comma-separated and repo-keyed values use
-``repo=value``. Explicit CLI options override the INI, which overrides defaults.
+``repo=value``. Explicit CLI options override the INI, which overrides defaults. A key left
+empty in the INI means "use the default", as the example config's many empty
+keys intend.
 Unknown keys are rejected. The resolved configuration is logged at startup and
 stored in ``status.json``.
 
@@ -380,9 +400,10 @@ Run a subset of cfgs or tasks:
 ``e3sm_to_cmip``, ``tc_analysis``, ``e3sm_diags``, ``mpas_analysis``,
 ``global_time_series``, ``ilamb``, ``livvkit``, and ``pcmdi_diags``. Required
 input tasks are enabled automatically and logged (for example, selecting
-``pcmdi_diags`` also enables ``ts`` and ``e3sm_to_cmip``). Only repositories,
-task-specific unit tests, and status files for the selected tasks and their
-dependencies are included; the broad integration suite runs when all tasks are
+``pcmdi_diags`` also enables ``ts`` and ``e3sm_to_cmip``). Only repositories
+and status files for the selected tasks and their dependencies are included, and
+the zppy unit tests always all run (``tests/test_*.py`` except the framework's
+own); the broad integration suite runs when all tasks are
 selected. ``test_bundles.py`` checks ``weekly_bundles`` output, so it runs only
 when a bundles cfg is selected; otherwise the report lists it as skipped. The ``By package`` table includes non-plot tasks
 such as ``climo`` and ``e3sm_to_cmip``; their image columns are ``n/a`` and
@@ -406,9 +427,14 @@ Reuse environments from an earlier run today:
         --existing-env zppy=test-zppy-main-20260918_000001
 
 Resume an interrupted run. Pass the same ``--tag``, so it finds the worktrees
-and environments the first attempt created. The cfgs, tasks, environments, and
-baseline recorded in its ``status.json`` carry over; pass ``--cfg`` or ``--task``
-only to change them:
+and environments the first attempt created. The cfgs, tasks, environments,
+baselines and pins recorded in its ``status.json`` carry over. They are resolved
+in ``prepare``, so a resume at a later stage refuses a different ``--cfg``,
+``--task``, ``--baseline``, ``--env-type`` or ``--pin`` (repeating the recorded
+value is fine); start a new run, or resume at ``prepare``, to change one. A run
+that dies before its first stage ends still leaves a ``status.json``, so it can
+be resumed, and an error from an earlier attempt does not survive a resume that
+passes:
 
 .. code-block:: bash
 
@@ -653,8 +679,8 @@ The seeded run is read by everyone who runs the suite, so check that the shared
 root, the run and the source are readable by the group (``ls -l``), not only by
 whoever created them.
 
-Point ``--source`` at a frozen copy, not at a directory the old update scripts
-still overwrite. By default the seeded run *links* to ``--source``, so deleting
+Point ``--source`` at a frozen copy, not at a directory that is still being
+overwritten. By default the seeded run *links* to ``--source``, so deleting
 ``--source`` deletes the baseline; ``--copy`` makes an independent copy
 instead, at the cost of the disk space. It expects ``expected_<name>/``
 directories, ``image_list_expected_<name>.txt`` files and the settings
@@ -662,8 +688,9 @@ baselines (``expected_bash_files``, ``expected_bundles``, ...). A cfg with no
 expected results in ``--source`` is left out, and is then ``not compared``.
 
 It never touches an existing baseline: if ``latest-main`` already exists, pass
-``--replace-link`` to repoint it. The previous run is left in place, as with
-``promote``.
+``--replace-link`` to repoint it. As with a whole-run ``promote``, the previous
+run is left in place and the channel's per-task overrides are cleared, since
+they would otherwise keep pointing selected tasks at the runs being replaced.
 
 Promoting a baseline
 ====================

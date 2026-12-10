@@ -57,14 +57,20 @@ def preferred_remote(repo: str) -> str:
 LOCAL_REMOTE: str = "local"
 
 
+# What git says when the remote definitely has no such branch.
+_REMOTE_LACKS_BRANCH: str = "couldn't find remote ref"
+
+
 def resolve_sha(repo: str, branch: str, remote: str | None = None) -> tuple[str, str]:
     """Fetch a branch and resolve it to an immutable SHA.
 
     The remote's branch wins whenever it exists, so an official branch such as
     ``main`` can never come from a stale local copy. Only a branch the remote
     does not have -- work not yet pushed -- is resolved from the local clone,
-    which is how an unpushed branch is tested. Uncommitted changes are never
-    included either way: a worktree holds exactly one commit.
+    which is how an unpushed branch is tested. Any other fetch failure -- the
+    network, authentication -- is raised rather than answered from a local copy
+    that may be stale. Uncommitted changes are never included either way: a
+    worktree holds exactly one commit.
 
     Returns the remote used (``"local"`` for a local branch) and the full SHA.
     """
@@ -72,6 +78,11 @@ def resolve_sha(repo: str, branch: str, remote: str | None = None) -> tuple[str,
     try:
         run_command(["git", "-C", repo, "fetch", resolved_remote, branch])
     except CommandError as fetch_error:
+        if _REMOTE_LACKS_BRANCH not in fetch_error.stderr:
+            # A network or authentication failure says nothing about the branch.
+            # Falling back would test a stale local copy during an outage, with
+            # only a warning, so it is an error.
+            raise
         try:
             sha: str = run_command(
                 ["git", "-C", repo, "rev-parse", "--verify", f"{branch}^{{commit}}"]

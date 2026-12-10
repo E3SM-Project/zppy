@@ -227,19 +227,15 @@ def export_environment_file(environment: Environment, destination: str) -> str:
     if not exported or "dependencies:" not in exported:
         logger.warning(
             "Could not export environment %s; this run will not be exactly "
-            "reproducible.",
+            "reproducible unless an earlier export survives.",
             environment.name,
         )
-        try:
-            os.remove(destination)
-        except FileNotFoundError:
-            pass
-        except OSError as error:
-            logger.warning(
-                "Could not remove stale environment export %s: %s",
-                destination,
-                error,
-            )
+        # An export from earlier in the run is kept. Re-rendering a report after
+        # the run's conda environments are gone (--start-stage report on an old
+        # run, possibly a promoted baseline) fails here, and deleting the file
+        # would stop baseline mode from rebuilding from it.
+        if os.path.exists(destination):
+            logger.warning("Keeping the existing environment export %s", destination)
         return ""
 
     os.makedirs(os.path.dirname(destination), exist_ok=True)

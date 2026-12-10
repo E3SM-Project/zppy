@@ -16,6 +16,7 @@ from typing import Dict, List, Sequence, Tuple
 
 from tests.cfg_suite.commands import run_command
 from tests.cfg_suite.params import (
+    DEFAULT_ENVIRONMENT_TASKS,
     REPO_SPECS,
     UNIFIED_ONLY_TASKS,
     MachineProfile,
@@ -294,11 +295,17 @@ def environment_from_status(
 
 
 def environments_by_task(
-    environments: Dict[str, Environment], machine: MachineProfile
+    environments: Dict[str, Environment],
+    machine: MachineProfile,
+    *,
+    include_default_environment: bool = False,
 ) -> Dict[str, Environment]:
     """Map each zppy task to the environment it runs in.
 
     Tasks with no dev repository of their own (livvkit) run from E3SM-Unified.
+    ``include_default_environment`` also lists the tasks that run in the cfg's
+    default environment without a command of their own (ilamb). Those are for
+    describing environments; cfg generation passes a command only for the rest.
     """
     by_task: Dict[str, Environment] = {}
     for spec in REPO_SPECS:
@@ -312,5 +319,9 @@ def environments_by_task(
 
     for task in UNIFIED_ONLY_TASKS:
         by_task[task] = unified_environment(task, machine)
+
+    if include_default_environment:
+        for task in DEFAULT_ENVIRONMENT_TASKS:
+            by_task.setdefault(task, unified_environment(task, machine))
 
     return by_task

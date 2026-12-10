@@ -90,6 +90,34 @@ def test_an_existing_baseline_is_not_replaced_without_asking(
     assert os.readlink(baseline_link(str(shared))).endswith("legacy_20261124")
 
 
+def test_replacing_the_link_clears_the_channels_overrides(
+    tmp_path: Path, source: Path
+) -> None:
+    # As a whole-run promote does. Left in place they would keep pointing
+    # selected tasks at the runs the new baseline replaces.
+    from tests.cfg_suite.layout import baseline_overrides, write_baseline_overrides
+
+    shared = tmp_path / "shared"
+    seed(str(shared), str(source), "2026-11-17")
+    write_baseline_overrides(str(shared), {"e3sm_diags": "20260918_000001"})
+    assert baseline_overrides(str(shared)) == {"e3sm_diags": "20260918_000001"}
+
+    seed(str(shared), str(source), "2026-11-24", replace_link=True)
+
+    assert baseline_overrides(str(shared)) == {}
+
+
+def test_a_first_seed_leaves_other_channels_overrides_alone(
+    tmp_path: Path, source: Path
+) -> None:
+    from tests.cfg_suite.layout import baseline_overrides, write_baseline_overrides
+
+    shared = tmp_path / "shared"
+    write_baseline_overrides(str(shared), {"ilamb": "x"}, "other")
+    seed(str(shared), str(source), "2026-11-17")
+    assert baseline_overrides(str(shared), "other") == {"ilamb": "x"}
+
+
 def test_seeding_the_same_date_twice_is_refused(tmp_path: Path, source: Path) -> None:
     shared = tmp_path / "shared"
     seed(str(shared), str(source), "2026-11-17", channel="other")

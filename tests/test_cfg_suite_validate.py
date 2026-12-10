@@ -3,6 +3,7 @@
 import glob
 import json
 import os
+from pathlib import Path
 from typing import List, Tuple
 
 import pytest
@@ -188,6 +189,44 @@ def test_summarize_severities_covers_every_severity(tmp_path) -> None:
         "STRUCTURAL",
         "MISSING",
     ]
+
+
+def _write_scores(path: Path, severities: List[str], mtime: float) -> None:
+    path.mkdir(parents=True)
+    scores = path / "image_scores.json"
+    scores.write_text(
+        json.dumps(
+            [{"name": f"{i}.png", "severity": s} for i, s in enumerate(severities)]
+        )
+    )
+    os.utime(scores, (mtime, mtime))
+
+
+def test_severities_count_only_each_tasks_newest_attempt(tmp_path) -> None:
+    # A re-entered validate writes _try2 beside the first attempt. Counting both
+    # doubled the report's totals while the viewer showed only the newest.
+    case = tmp_path / "www" / "run" / "case"
+    _write_scores(
+        case / "image_check_failures_comprehensive_v3" / "ilamb",
+        ["MAJOR", "MAJOR", "IDENTICAL"],
+        1000.0,
+    )
+    _write_scores(
+        case / "image_check_failures_comprehensive_v3_try2" / "ilamb",
+        ["IDENTICAL", "IDENTICAL", "IDENTICAL"],
+        2000.0,
+    )
+    # A different task, and a different cfg, are separate.
+    _write_scores(
+        case / "image_check_failures_comprehensive_v3" / "livvkit", ["MINOR"], 1000.0
+    )
+    _write_scores(case / "image_check_failures_bundles" / "ilamb", ["MINOR"], 1000.0)
+
+    counts = validate.summarize_severities(str(tmp_path))
+
+    assert counts["IDENTICAL"] == 3
+    assert counts["MAJOR"] == 0
+    assert counts["MINOR"] == 2
 
 
 def test_summarize_severities_tolerates_unreadable_scores(tmp_path) -> None:
