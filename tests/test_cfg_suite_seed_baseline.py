@@ -140,3 +140,107 @@ def test_the_command_line_seeds_the_machines_shared_root(
 
     with pytest.raises(SystemExit):
         seed_baseline.main(argv)  # latest-main now exists
+
+
+@pytest.mark.parametrize(
+    "suffix, expected",
+    [
+        (
+            "chrysalis",
+            "/lcrc/group/e3sm/public_html/zppy_test_resources_previous/"
+            "expected_results_for_unified_1.14.0",
+        ),
+        (
+            "pm-cpu",
+            "/global/cfs/cdirs/e3sm/www/zppy_test_resources_previous/"
+            "expected_results_for_unified_1.14.0",
+        ),
+    ],
+)
+def test_frozen_results_are_found_beside_each_machines_shared_root(
+    suffix: str, expected: str
+) -> None:
+    assert seed_baseline.frozen_results_dir(suffix, "1.14.0") == expected
+
+
+def test_a_machine_without_a_default_location_must_be_given_a_source() -> None:
+    with pytest.raises(SeedError, match="--source"):
+        seed_baseline.frozen_results_dir("compy", "1.14.0")
+
+
+def test_the_command_line_can_name_a_release_instead_of_a_directory(
+    tmp_path: Path, source: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: List[tuple] = []
+
+    def frozen(suffix: str, version: str) -> str:
+        asked.append((suffix, version))
+        return str(source)
+
+    monkeypatch.setattr(seed_baseline, "frozen_results_dir", frozen)
+    shared = tmp_path / "shared"
+
+    assert (
+        seed_baseline.main(
+            [
+                "--machine",
+                "perlmutter",
+                "--unified-version",
+                "1.14.0",
+                "--date",
+                "2026-12-09",
+                "--shared-root",
+                str(shared),
+            ]
+        )
+        == 0
+    )
+
+    # The machine's cfg suffix, not its profile name, is what the roots use.
+    assert asked == [("pm-cpu", "1.14.0")]
+    assert (shared / "runs" / "legacy_20261209").is_dir()
+
+
+def test_a_source_and_a_release_cannot_both_be_given(
+    tmp_path: Path, source: Path
+) -> None:
+    with pytest.raises(SystemExit):
+        seed_baseline.main(
+            [
+                "--machine",
+                "chrysalis",
+                "--source",
+                str(source),
+                "--unified-version",
+                "1.14.0",
+                "--date",
+                "2026-11-17",
+            ]
+        )
+
+
+def test_results_made_on_perlmutter_seed_with_only_the_cfgs_that_ran_there(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # What the previous framework left for Unified 1.14.0 on Perlmutter: only
+    # bundles and comprehensive_v3, and bundles listed no images.
+    frozen = tmp_path / "frozen"
+    _write(frozen / "expected_comprehensive_v3" / "e3sm_diags" / "plot.png")
+    _write(
+        frozen / "image_list_expected_comprehensive_v3.txt", "./e3sm_diags/plot.png\n"
+    )
+    _write(frozen / "expected_bundles" / "b.bash")
+    _write(frozen / "image_list_expected_bundles.txt", "")
+    _write(frozen / "expected_bash_files" / "a.bash")
+    _write(frozen / "test_defaults_expected_files" / "d")
+
+    with caplog.at_level("WARNING"):
+        layout = seed(str(tmp_path / "shared"), str(frozen), "2026-12-09")
+
+    manifest = json.loads(Path(layout.manifest).read_text())
+    assert manifest["cfgs"] == ["weekly_bundles", "weekly_comprehensive_v3"]
+    messages = " ".join(record.getMessage() for record in caplog.records)
+    # An empty list is seeded, but said out loud.
+    assert "image_list_expected_bundles.txt lists no images" in messages
+    assert "No expected results for weekly_comprehensive_v2" in messages
+    assert "weekly_comprehensive_v3 against" not in messages

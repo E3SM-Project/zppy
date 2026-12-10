@@ -13,6 +13,12 @@ real run has something to compare against::
         --source /lcrc/group/e3sm/public_html/zppy_test_resources_previous/expected_results_for_unified_1.14.0 \\
         --date 2026-11-17
 
+or, for the frozen results of a given E3SM-Unified release, which live in the
+same place on each machine::
+
+    python -m tests.cfg_suite.seed_baseline --machine perlmutter \\
+        --unified-version 1.14.0 --date 2026-12-09
+
 Use a frozen copy of the expected results as ``--source``, not a directory the
 old update scripts still overwrite. By default the run links to ``--source``, so
 deleting ``--source`` deletes the baseline; ``--copy`` makes it independent.
@@ -31,6 +37,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Sequence
 
 from tests.cfg_suite.layout import (
+    DEFAULT_SHARED_ROOTS,
     SETTINGS_BASELINE_NAMES,
     RunLayout,
     baseline_link,
@@ -49,8 +56,33 @@ ENV_DESCRIPTION_CFG: str = "weekly_comprehensive_v3"
 ENV_DESCRIPTION_NAME: str = "env_description.txt"
 
 
+# Beside the shared root's parent on each machine, e.g.
+# /global/cfs/cdirs/e3sm/www/zppy_test_resources_previous/.
+FROZEN_RESULTS_DIRNAME: str = "zppy_test_resources_previous"
+
+
 class SeedError(RuntimeError):
     """Raised when a baseline cannot be seeded."""
+
+
+def frozen_results_dir(cfg_suffix: str, unified_version: str) -> str:
+    """Return where the previous framework froze a Unified release's results.
+
+    ``cfg_suffix`` is the machine's (``chrysalis``, ``pm-cpu``). The results sit
+    in ``zppy_test_resources_previous`` next to the machine's shared root, in a
+    directory named for the release.
+    """
+    root: Optional[str] = DEFAULT_SHARED_ROOTS.get(cfg_suffix)
+    if root is None:
+        raise SeedError(
+            f"No default location is known for machine {cfg_suffix!r}; "
+            "pass --source."
+        )
+    return os.path.join(
+        os.path.dirname(root),
+        FROZEN_RESULTS_DIRNAME,
+        f"expected_results_for_unified_{unified_version}",
+    )
 
 
 def seed_tag(date: str) -> str:
@@ -133,6 +165,16 @@ def seed_baseline(
             _place(images, layout.www_case_dir(weekly.name, weekly.case), copy)
             _place(image_list, layout.image_list(weekly.name), copy)
             cfgs.append(weekly.name)
+            if os.path.getsize(image_list) == 0:
+                # Seeded, but with no images to compare against: every image a
+                # later run produces for this cfg will be reported as new.
+                logger.warning(
+                    "%s lists no images, so there is nothing to compare %s "
+                    "against. Check that the cfg produced images when these "
+                    "results were made.",
+                    image_list,
+                    weekly.name,
+                )
         if not cfgs:
             raise SeedError(
                 f"{source} has no expected_<name>/ directory with a matching "
@@ -212,10 +254,15 @@ def build_parser() -> argparse.ArgumentParser:
         description=__doc__.split("\n\n")[0],
     )
     parser.add_argument("--machine", required=True, choices=sorted(MACHINE_PROFILES))
-    parser.add_argument(
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument(
         "--source",
-        required=True,
         help="Directory of older expected results; prefer a frozen copy.",
+    )
+    source.add_argument(
+        "--unified-version",
+        help="Use the frozen results of this E3SM-Unified release on the "
+        "machine, e.g. 1.14.0.",
     )
     parser.add_argument(
         "--date",
@@ -246,12 +293,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        root: str = shared_root(
-            MACHINE_PROFILES[args.machine].cfg_suffix, args.shared_root
+        suffix: str = MACHINE_PROFILES[args.machine].cfg_suffix
+        root: str = shared_root(suffix, args.shared_root)
+        source_dir: str = (
+            frozen_results_dir(suffix, args.unified_version)
+            if args.unified_version
+            else os.path.expanduser(args.source)
         )
         seed_baseline(
             root,
-            os.path.expanduser(args.source),
+            source_dir,
             args.date,
             channel=args.channel,
             replace_link=args.replace_link,

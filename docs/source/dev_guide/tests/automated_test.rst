@@ -607,6 +607,31 @@ those older expected results and points the baseline at it:
 ``legacy_20261117`` and is recorded as its creation time. ``--shared-root``
 defaults to the machine's, as for a run.
 
+The previous framework froze each E3SM-Unified release's results in
+``zppy_test_resources_previous/expected_results_for_unified_<version>``, next to
+the machine's shared root, so ``--unified-version`` names them without a path:
+
+.. code-block:: bash
+
+    # Chrysalis
+    python -m tests.cfg_suite.seed_baseline --machine chrysalis \
+        --unified-version 1.14.0 --date 2026-11-17
+    # Perlmutter
+    python -m tests.cfg_suite.seed_baseline --machine perlmutter \
+        --unified-version 1.14.0 --date 2026-12-09
+
+Each machine seeds only what its source holds. Perlmutter's 1.14.0 results
+cover ``weekly_bundles`` and ``weekly_comprehensive_v3``, so there the other
+cfgs are ``not compared``; select just those two with ``cfg =
+weekly_bundles,weekly_comprehensive_v3`` to avoid running cfgs that have nothing
+to be compared against. An ``image_list_expected_<name>.txt`` with no entries is
+still seeded, with a warning, since it means that cfg's images cannot be checked
+until a run that produced some is promoted.
+
+The seeded run is read by everyone who runs the suite, so check that the shared
+root, the run and the source are readable by the group (``ls -l``), not only by
+whoever created them.
+
 Point ``--source`` at a frozen copy, not at a directory the old update scripts
 still overwrite. By default the seeded run *links* to ``--source``, so deleting
 ``--source`` deletes the baseline; ``--copy`` makes an independent copy
