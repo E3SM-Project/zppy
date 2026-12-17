@@ -8,8 +8,9 @@ module that shells out.
 from __future__ import annotations
 
 import logging
+import os
 import subprocess
-from typing import List, Sequence
+from typing import List, Mapping, Sequence
 
 logger: logging.Logger = logging.getLogger(__name__)
 
@@ -33,6 +34,7 @@ def run_command(
     cwd: str | None = None,
     check: bool = True,
     timeout: int | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> str:
     """Run a command and return its stripped standard output.
 
@@ -48,6 +50,9 @@ def run_command(
         output is returned regardless and the caller inspects it.
     timeout : int | None
         Seconds to wait before giving up.
+    env : Mapping[str, str] | None
+        Variables to set on top of the current environment, e.g.
+        ``{"LC_ALL": "C"}`` where the command's messages are matched.
 
     Raises
     ------
@@ -56,7 +61,7 @@ def run_command(
         be started or timed out.
     """
     try:
-        completed = _run(args, cwd, timeout)
+        completed = _run(args, cwd, timeout, env)
     except (OSError, subprocess.SubprocessError) as error:
         raise CommandError(args, -1, str(error)) from error
 
@@ -83,12 +88,16 @@ def run_command_status(
 
 
 def _run(
-    args: Sequence[str], cwd: str | None, timeout: int | None
+    args: Sequence[str],
+    cwd: str | None,
+    timeout: int | None,
+    env: Mapping[str, str] | None = None,
 ) -> "subprocess.CompletedProcess[str]":
     logger.debug("Running: %s", " ".join(args))
     return subprocess.run(
         list(args),
         cwd=cwd,
+        env={**os.environ, **env} if env else None,
         capture_output=True,
         text=True,
         encoding="utf-8",

@@ -76,7 +76,11 @@ def resolve_sha(repo: str, branch: str, remote: str | None = None) -> tuple[str,
     """
     resolved_remote: str = remote or preferred_remote(repo)
     try:
-        run_command(["git", "-C", repo, "fetch", resolved_remote, branch])
+        # C locale: the check below matches git's English message.
+        run_command(
+            ["git", "-C", repo, "fetch", resolved_remote, branch],
+            env={"LC_ALL": "C"},
+        )
     except CommandError as fetch_error:
         if _REMOTE_LACKS_BRANCH not in fetch_error.stderr:
             # A network or authentication failure says nothing about the branch.

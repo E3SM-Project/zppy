@@ -36,10 +36,11 @@ if [[ "$WEEK_PARITY" != "any" ]]; then
     fi
 fi
 
-# The cfg suite submits hundreds of jobs and waits for the operator's queue to
-# drain. Two overlapping runs would see each other's jobs and each conclude the
-# other's failures were its own. The lock is per operator, because the queue
-# being drained is per operator; the shared root is group-owned.
+# The cfg suite submits hundreds of jobs and takes hours. Waiting and cancelling
+# go by job ID, so two overlapping runs would not mistake each other's jobs for
+# their own, but the second would still compete with the first for the
+# operator's queue and scratch space. The lock is per operator, because those are
+# per operator; the shared root is group-owned.
 LOCK_FILE="${LOCK_FILE:-$HOME/.zppy_cfg_suite.lock}"
 exec 9>"$LOCK_FILE"
 if ! flock -n 9; then

@@ -191,6 +191,22 @@ def test_a_fetch_failure_is_not_answered_from_a_stale_local_branch(
     assert not any("rev-parse" in call for call in calls)
 
 
+def test_the_fetch_runs_in_the_c_locale(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The fallback matches git's English "couldn't find remote ref", which a
+    # translated git would not print.
+    seen: List[dict] = []
+
+    def run(args: Sequence[str], **kwargs) -> str:
+        if "fetch" in args:
+            seen.append(kwargs)
+        return "a" * 40
+
+    monkeypatch.setattr(worktrees, "run_command", run)
+    worktrees.resolve_sha("/repo", "main", remote="upstream")
+
+    assert seen == [{"env": {"LC_ALL": "C"}}]
+
+
 def test_a_branch_on_neither_side_raises_the_fetch_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
