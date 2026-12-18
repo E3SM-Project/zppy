@@ -1,0 +1,597 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Inside the cfg suite test &mdash; zppy  documentation</title>
+      <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../../_static/documentation_options.js?v=5929fcd5"></script>
+      <script src="../../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../../genindex.html" />
+    <link rel="search" title="Search" href="../../search.html" />
+    <link rel="next" title="How to Prepare a Release" href="../releases/index.html" />
+    <link rel="prev" title="Updating expected results" href="update_expected_results.html" />
+    <link href="../../_static/style.css" rel="stylesheet" type="text/css">
+
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../../index.html" class="icon icon-home">
+            zppy
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <p class="caption" role="heading"><span class="caption-text">User Guide</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../user_guide/index.html">User Guide</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Developer Guide</span></p>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="../index.html">Developer Guide</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="../project-standards.html">Project Standards</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../contributing.html">Contributing to This Documentation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../parameters.html">Parameter checking &amp; inferring – for developers</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../provenance.html">Provenance (Developer Reference)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../tasks/index.html">Tasks (Developer Reference)</a></li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html">Tests</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="manual_test.html">Manually testing zppy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="automated_test.html">Automated testing of zppy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="image_checking.html">Reviewing image checks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="update_expected_results.html">Updating expected results</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">Inside the cfg suite test</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="#one-subprocess-seam">One subprocess seam</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#the-pipeline-stages-and-status-json">The pipeline: stages and <code class="docutils literal notranslate"><span class="pre">status.json</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="#why-worktrees-not-clones">Why worktrees, not clones</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#three-kinds-of-environment">Three kinds of environment</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#machine-and-repository-parameters">Machine and repository parameters</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#the-weekly-cfg-table">The weekly cfg table</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#where-results-live-and-why-nothing-is-ever-copied">Where results live, and why nothing is ever copied</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#submitting-and-waiting-on-slurm">Submitting and waiting on SLURM</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#validation-three-checks-in-order">Validation: three checks, in order</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#attributing-image-differences-to-the-environment">Attributing image differences to the environment</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#provenance-what-a-baseline-is-allowed-to-assume-about-itself">Provenance: what a baseline is allowed to assume about itself</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#reports-that-cannot-fail">Reports that cannot fail</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#a-self-contained-viewer-for-image-diffs">A self-contained viewer for image diffs</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#promotion-is-a-pointer-not-a-copy">Promotion is a pointer, not a copy</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#running-unattended-the-scheduled-controller">Running unattended: the scheduled controller</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#how-the-generated-cfgs-stay-out-of-hand-edits">How the generated cfgs stay out of hand edits</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#testing-this-package">Testing this package</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../releases/index.html">How to Prepare a Release</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../new_task.html">Adding a new task</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../new_diags_set.html">Examples: Adding a new set to the E3SM Diagnostics task</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../archive/index.html">Archive</a></li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../../index.html">zppy</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="../index.html">Developer Guide</a></li>
+          <li class="breadcrumb-item"><a href="index.html">Tests</a></li>
+      <li class="breadcrumb-item active">Inside the cfg suite test</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../../_sources/dev_guide/tests/cfg_suite_internals.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="inside-the-cfg-suite-test">
+<span id="cfg-suite-internals"></span><h1>Inside the cfg suite test<a class="headerlink" href="#inside-the-cfg-suite-test" title="Link to this heading"></a></h1>
+<p><a class="reference internal" href="automated_test.html#automated-testing-zppy"><span class="std std-ref">Automated testing of zppy</span></a> covers how to run and configure the cfg suite
+test. This page covers the other side: how <code class="docutils literal notranslate"><span class="pre">tests/cfg_suite/</span></code> and
+<code class="docutils literal notranslate"><span class="pre">tests/integration/weekly_cfgs.py</span></code> are built, and why, for anyone changing
+that code rather than just invoking it.</p>
+<p>It assumes you have read <a class="reference internal" href="automated_test.html#automated-testing-zppy"><span class="std std-ref">Automated testing of zppy</span></a> and
+<a class="reference internal" href="manual_test.html#manually-testing-zppy"><span class="std std-ref">Manually testing zppy</span></a> already – this page explains the machinery, not
+the workflow the machinery replaced.</p>
+<section id="one-subprocess-seam">
+<h2>One subprocess seam<a class="headerlink" href="#one-subprocess-seam" title="Link to this heading"></a></h2>
+<p>Every external command the cfg suite issues – <code class="docutils literal notranslate"><span class="pre">git</span></code>, <code class="docutils literal notranslate"><span class="pre">conda</span></code>,
+<code class="docutils literal notranslate"><span class="pre">sbatch</span></code>, <code class="docutils literal notranslate"><span class="pre">squeue</span></code>, <code class="docutils literal notranslate"><span class="pre">zppy</span></code> itself – goes through a single function,
+<code class="docutils literal notranslate"><span class="pre">commands.run_command</span></code> (<code class="docutils literal notranslate"><span class="pre">run_command_status</span></code> is a variant that returns the
+exit code instead of raising). No other module in the package calls
+<code class="xref py py-mod docutils literal notranslate"><span class="pre">subprocess</span></code> directly.</p>
+<p>That is a testing decision, not a style preference. It means a unit test for,
+say, <code class="docutils literal notranslate"><span class="pre">worktrees.create_checkout</span></code> can monkeypatch <code class="docutils literal notranslate"><span class="pre">run_command</span></code> and assert
+on the argument lists it was called with, instead of mocking
+<code class="xref py py-mod docutils literal notranslate"><span class="pre">subprocess</span></code> inside every module that shells out. Every
+<code class="docutils literal notranslate"><span class="pre">test_cfg_suite_*.py</span></code> file does exactly this: replace <code class="docutils literal notranslate"><span class="pre">run_command</span></code>
+with a recording stub, call the function under test, and assert on the
+command lines it produced. <code class="docutils literal notranslate"><span class="pre">CommandError</span></code> carries the command, its exit
+code, and its output, so a failure deep in a solve or a submission does not
+need to be reproduced to be diagnosed – it is printed and raised at the one
+place that invoked the subprocess.</p>
+</section>
+<section id="the-pipeline-stages-and-status-json">
+<h2>The pipeline: stages and <code class="docutils literal notranslate"><span class="pre">status.json</span></code><a class="headerlink" href="#the-pipeline-stages-and-status-json" title="Link to this heading"></a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">automation.py</span></code> is the entry point. It does not run the test as one long
+function; it runs it as an explicit state machine over six stages –
+<code class="docutils literal notranslate"><span class="pre">prepare</span></code>, <code class="docutils literal notranslate"><span class="pre">generate</span></code>, <code class="docutils literal notranslate"><span class="pre">submit</span></code>, <code class="docutils literal notranslate"><span class="pre">bundles</span></code>, <code class="docutils literal notranslate"><span class="pre">validate</span></code>, <code class="docutils literal notranslate"><span class="pre">report</span></code>
+– defined as the <code class="docutils literal notranslate"><span class="pre">STAGES</span></code> tuple, plus a set of terminal failure states
+(<code class="docutils literal notranslate"><span class="pre">FAILURE_STAGES</span></code>: <code class="docutils literal notranslate"><span class="pre">prepare_failed</span></code>, <code class="docutils literal notranslate"><span class="pre">submission_failed</span></code>,
+<code class="docutils literal notranslate"><span class="pre">dependency_never_satisfied</span></code>, <code class="docutils literal notranslate"><span class="pre">timed_out</span></code>, <code class="docutils literal notranslate"><span class="pre">validation_failed</span></code>) that a
+run can land in instead of progressing. <code class="docutils literal notranslate"><span class="pre">dependency_never_satisfied</span></code> is
+kept so older <code class="docutils literal notranslate"><span class="pre">status.json</span></code> files still load; a run no longer stops there.
+Cancellations are recorded under <code class="docutils literal notranslate"><span class="pre">cancelled_jobs</span></code> in <code class="docutils literal notranslate"><span class="pre">status.json</span></code>, the
+run continues, and <code class="docutils literal notranslate"><span class="pre">validate</span></code> ends in <code class="docutils literal notranslate"><span class="pre">validation_failed</span></code> once its checks
+have run.</p>
+<p>After every stage, the run’s current stage and accumulated state are written
+to <code class="docutils literal notranslate"><span class="pre">status.json</span></code> under the run directory (see <code class="xref py py-mod docutils literal notranslate"><span class="pre">tests.cfg_suite.layout</span></code>
+for where that is). This buys two things:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">--start-stage</span></code> can resume a run from any stage without repeating the
+ones before it, reading back whatever <code class="docutils literal notranslate"><span class="pre">prepare</span></code> or <code class="docutils literal notranslate"><span class="pre">submit</span></code> recorded
+(resolved SHAs, environment paths, job IDs) rather than resolving them
+again.</p></li>
+<li><p>A run that crashes, times out, or is killed still has a <code class="docutils literal notranslate"><span class="pre">status.json</span></code> on
+disk, so <code class="docutils literal notranslate"><span class="pre">report.py</span></code> can always render <em>something</em> – see
+<a class="reference internal" href="#reports-that-cannot-fail">Reports that cannot fail</a> below.</p></li>
+</ul>
+<p>Each stage is a plain function taking and returning the accumulated run
+state; <code class="docutils literal notranslate"><span class="pre">automation.py</span></code> is mostly the loop that calls them in order, catches
+the exception a stage can raise, maps it onto the right failure stage, and
+calls <code class="docutils literal notranslate"><span class="pre">report</span></code> regardless of whether the loop ended in a pass, a failure,
+or an exception.</p>
+<p>Everything that actually exercises zppy – cfg generation, <code class="docutils literal notranslate"><span class="pre">zppy</span> <span class="pre">-c</span></code>, and
+every test that runs against it – executes inside the environment built from
+the commit under test (via <code class="docutils literal notranslate"><span class="pre">conda</span> <span class="pre">run</span></code>), never in whatever environment
+launched <code class="docutils literal notranslate"><span class="pre">automation.py</span></code>. The launching environment only ever needs Python
+and enough to drive the orchestration itself (<code class="docutils literal notranslate"><span class="pre">mache</span></code>, <code class="docutils literal notranslate"><span class="pre">pytest</span></code> for the
+package’s own unit tests). This is why <code class="docutils literal notranslate"><span class="pre">prepare</span></code> builds environments before
+anything else runs.</p>
+</section>
+<section id="why-worktrees-not-clones">
+<h2>Why worktrees, not clones<a class="headerlink" href="#why-worktrees-not-clones" title="Link to this heading"></a></h2>
+<p><code class="xref py py-mod docutils literal notranslate"><span class="pre">tests.cfg_suite.worktrees</span></code> exists because of two constraints that
+come directly from this being an automated, unattended test:</p>
+<ul class="simple">
+<li><p>It must never modify a developer’s checkout – no branch switches, no
+commits, nothing left on a different revision than the developer left it
+on.</p></li>
+<li><p>It must test one <em>immutable</em> revision, even if a branch moves while jobs
+are still queued on SLURM. A run that resolves <code class="docutils literal notranslate"><span class="pre">main</span></code> to a SHA at
+<code class="docutils literal notranslate"><span class="pre">prepare</span></code> and tests that SHA is not exposed to a merge landing an hour
+later.</p></li>
+</ul>
+<p>Both follow from the same mechanism: <code class="docutils literal notranslate"><span class="pre">resolve_sha</span></code> turns a branch name into
+a commit hash once, and <code class="docutils literal notranslate"><span class="pre">add_worktree</span></code> checks that hash out, detached, into
+a throwaway directory under scratch (<code class="docutils literal notranslate"><span class="pre">create_checkout</span></code> combines the two and
+also records the remote and short SHA for the manifest). <code class="docutils literal notranslate"><span class="pre">add_worktree</span></code>
+refuses to reuse an existing path rather than silently overwriting it –
+see <code class="docutils literal notranslate"><span class="pre">test_add_worktree_refuses_to_reuse_an_existing_path</span></code> – because a
+leftover directory from an earlier failed run is a sign something is wrong,
+not something to paper over.</p>
+<p><code class="docutils literal notranslate"><span class="pre">resolve_sha</span></code> tries <code class="docutils literal notranslate"><span class="pre">fetch</span></code> against the named remote first and only falls
+back to resolving the ref locally if the fetch fails (for example, an
+unpushed local branch someone is testing before opening a PR); either way it
+returns which path was taken, which ends up in the manifest as the
+repository’s <code class="docutils literal notranslate"><span class="pre">remote</span></code> field.</p>
+<p><code class="docutils literal notranslate"><span class="pre">remove_worktree</span></code> is deliberately built to never raise: cleanup failing
+(a dirty worktree, a filesystem hiccup) must never mask the run’s actual
+pass/fail outcome, which is why it is called from a context where its result
+is discarded rather than propagated.</p>
+<p>Worktrees for a run that did not pass are kept, not removed, so there is
+always something on disk to inspect afterward – see <a href="#id1"><span class="problematic" id="id2">`If a run does not
+pass`_</span></a> in <a class="reference internal" href="automated_test.html#automated-testing-zppy"><span class="std std-ref">Automated testing of zppy</span></a>.</p>
+</section>
+<section id="three-kinds-of-environment">
+<h2>Three kinds of environment<a class="headerlink" href="#three-kinds-of-environment" title="Link to this heading"></a></h2>
+<p><code class="xref py py-mod docutils literal notranslate"><span class="pre">tests.cfg_suite.environments</span></code> builds one conda environment per
+repository under test, and the choice of <em>how</em> to build it is per-repository,
+not global. <code class="docutils literal notranslate"><span class="pre">ENV_TYPES</span></code> names three modes (<code class="docutils literal notranslate"><span class="pre">ENV_TYPE_DEV</span></code>,
+<code class="docutils literal notranslate"><span class="pre">ENV_TYPE_BASELINE</span></code>, <code class="docutils literal notranslate"><span class="pre">ENV_TYPE_UNIFIED</span></code>):</p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">dev</span></code></dt><dd><p>Solve fresh from that repository’s own <code class="docutils literal notranslate"><span class="pre">dev.yml</span></code>, from the worktree
+created in <a class="reference internal" href="#why-worktrees-not-clones">Why worktrees, not clones</a>. This is the default, and it is
+the only mode that exercises the floating version constraints a
+<code class="docutils literal notranslate"><span class="pre">dev.yml</span></code> carries – a pin that moved is a dependency regression this
+mode is built to catch.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">baseline</span></code></dt><dd><p>Reconstruct the exact environment a previous (baseline) run used, from
+the YAML export that run wrote. This is what lets a comparison hold
+dependencies fixed while a code branch changes, so an image difference
+can be attributed to the branch rather than to a new dependency solve.
+It only works if the baseline itself exported that YAML; a baseline
+produced before exports existed cannot be reconstructed, and
+<code class="docutils literal notranslate"><span class="pre">resolve_solver</span></code> says so explicitly rather than quietly solving fresh
+instead and silently invalidating the comparison.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">unified</span></code></dt><dd><p>Skip building a dev environment at all and use the released
+E3SM-Unified environment. Several tasks (<code class="docutils literal notranslate"><span class="pre">livvkit</span></code>, <code class="docutils literal notranslate"><span class="pre">climo</span></code>, <code class="docutils literal notranslate"><span class="pre">ts</span></code>,
+<code class="docutils literal notranslate"><span class="pre">tc_analysis</span></code>, <code class="docutils literal notranslate"><span class="pre">ilamb</span></code>) always run this way; it is also the fast
+path for a repository you are not actively testing.</p>
+</dd>
+</dl>
+<p><code class="docutils literal notranslate"><span class="pre">environments_by_task</span></code> maps each zppy task to the <code class="docutils literal notranslate"><span class="pre">Environment</span></code> that
+should run it, and <code class="docutils literal notranslate"><span class="pre">environment_from_status</span></code> reconstructs an
+<code class="docutils literal notranslate"><span class="pre">Environment</span></code> from a resumed run’s recorded state rather than rebuilding
+it – part of why <code class="docutils literal notranslate"><span class="pre">--start-stage</span></code> can skip straight past <code class="docutils literal notranslate"><span class="pre">prepare</span></code>.
+Every environment this module builds, in any mode, is exported to
+<code class="docutils literal notranslate"><span class="pre">environments/&lt;repo&gt;.yml</span></code> in the run’s results – that export is what makes
+<code class="docutils literal notranslate"><span class="pre">baseline</span></code> mode possible for a later run.</p>
+</section>
+<section id="machine-and-repository-parameters">
+<h2>Machine and repository parameters<a class="headerlink" href="#machine-and-repository-parameters" title="Link to this heading"></a></h2>
+<p><code class="xref py py-mod docutils literal notranslate"><span class="pre">tests.cfg_suite.params</span></code> holds the things that differ by machine
+(<code class="docutils literal notranslate"><span class="pre">MachineProfile</span></code>: SLURM partition/qos/constraint, module commands) and by
+repository (<code class="docutils literal notranslate"><span class="pre">REPO_SPECS</span></code> / <code class="docutils literal notranslate"><span class="pre">REPO_SPECS_BY_NAME</span></code>: the five repositories’
+default branches, remotes, and conda environment files), plus the defaults
+for which cfgs and tasks run when nothing is passed on the command line.</p>
+<p>It re-exports <code class="docutils literal notranslate"><span class="pre">WEEKLY_CFGS</span></code> and <code class="docutils literal notranslate"><span class="pre">case_name_for_cfg</span></code> from
+<code class="docutils literal notranslate"><span class="pre">tests.integration.weekly_cfgs</span></code> (see the next section) rather than
+defining its own notion of which cfgs exist, so there is exactly one table
+anywhere in the codebase that says that.</p>
+</section>
+<section id="the-weekly-cfg-table">
+<h2>The weekly cfg table<a class="headerlink" href="#the-weekly-cfg-table" title="Link to this heading"></a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">tests/integration/weekly_cfgs.py</span></code> is new infrastructure, not just new
+data. Before it, which weekly cfgs existed, which case each ran against, and
+which tasks’ plots the image checker compared were three separate things
+that had to be kept in sync by hand across cfg generation, the test driver,
+and <code class="docutils literal notranslate"><span class="pre">test_images.py</span></code>. A task a cfg ran but nobody added to an image-check
+list was silently never compared – which is exactly how <code class="docutils literal notranslate"><span class="pre">livvkit</span></code>’s
+<code class="docutils literal notranslate"><span class="pre">weekly_comprehensive_v3</span></code> plots and <code class="docutils literal notranslate"><span class="pre">pcmdi_diags</span></code>’s legacy 3.2.0 plots
+went unchecked before this change (see the note in
+<a class="reference internal" href="automated_test.html#automated-testing-zppy"><span class="std std-ref">Automated testing of zppy</span></a>).</p>
+<p>The module defines one frozen dataclass, <code class="docutils literal notranslate"><span class="pre">WeeklyCfg</span></code> (name, case,
+image-checked tasks), and one tuple of them, <code class="docutils literal notranslate"><span class="pre">WEEKLY_CFGS</span></code>. Cfg generation,
+<code class="docutils literal notranslate"><span class="pre">tests.cfg_suite.params</span></code>, and <code class="docutils literal notranslate"><span class="pre">test_images.py</span></code> all read this same
+tuple. <code class="docutils literal notranslate"><span class="pre">tests/test_weekly_cfgs.py</span></code> is what actually keeps it honest: it
+asserts that the cfg templates on disk and the table agree in both
+directions – no template without a table entry, and no table entry naming a
+plotting task the template doesn’t produce (<code class="docutils literal notranslate"><span class="pre">test_every_plotting_task_a_cfg_runs_is_image_checked</span></code>)
+– so an engineer adding a cfg without updating the table gets a failing
+unit test instead of a silent gap discovered weeks later in a diff viewer.</p>
+</section>
+<section id="where-results-live-and-why-nothing-is-ever-copied">
+<h2>Where results live, and why nothing is ever copied<a class="headerlink" href="#where-results-live-and-why-nothing-is-ever-copied" title="Link to this heading"></a></h2>
+<p><code class="xref py py-mod docutils literal notranslate"><span class="pre">tests.cfg_suite.layout</span></code> defines the directory structure (see the
+tree in <a class="reference internal" href="automated_test.html#automated-testing-zppy"><span class="std std-ref">Automated testing of zppy</span></a>) and, more importantly, the rule
+behind it: every run gets its own directory under a shared root, and that
+directory is never modified again once the run finishes. Promotion (see
+<a class="reference internal" href="#promotion-is-a-pointer-not-a-copy">Promotion is a pointer, not a copy</a>) and comparison both follow from that
+one invariant – there is nothing to accidentally overwrite, and a baseline
+<em>is</em> a specific run directory, not a snapshot someone made of one.</p>
+<p>Large, disposable data – zppy’s post-processing output, the worktrees –
+deliberately lives outside this tree, on scratch, because it is large and
+worthless once a run is validated. <code class="docutils literal notranslate"><span class="pre">layout.py</span></code> is also what
+<code class="docutils literal notranslate"><span class="pre">validate.py</span></code> calls to copy the handful of small artifacts a baseline
+actually needs (bash and settings baselines, bundle scripts) out of scratch
+and into the permanent run directory before scratch can purge them.</p>
+</section>
+<section id="submitting-and-waiting-on-slurm">
+<h2>Submitting and waiting on SLURM<a class="headerlink" href="#submitting-and-waiting-on-slurm" title="Link to this heading"></a></h2>
+<p><code class="xref py py-mod docutils literal notranslate"><span class="pre">tests.cfg_suite.slurm</span></code> is intentionally small: submit, then poll.
+<code class="docutils literal notranslate"><span class="pre">queued_job_ids</span></code> and <code class="docutils literal notranslate"><span class="pre">wait_for_user_jobs</span></code> poll <code class="docutils literal notranslate"><span class="pre">squeue</span></code> until every job
+of interest has left the set of non-terminal states
+(<code class="docutils literal notranslate"><span class="pre">TERMINAL_STATE_PREFIXES</span></code> covers <code class="docutils literal notranslate"><span class="pre">COMPLETED</span></code>, <code class="docutils literal notranslate"><span class="pre">FAILED</span></code>,
+<code class="docutils literal notranslate"><span class="pre">CANCELLED</span></code>, <code class="docutils literal notranslate"><span class="pre">TIMEOUT</span></code>, and their prefixes, since SLURM reports states
+like <code class="docutils literal notranslate"><span class="pre">CANCELLED</span> <span class="pre">by</span> <span class="pre">&lt;uid&gt;</span></code>). It does not interpret <em>why</em> a job ended in a
+given state – that is left entirely to <a class="reference internal" href="#validation-three-checks-in-order">Validation: three checks, in order</a>,
+which reads the job’s own status files. <code class="docutils literal notranslate"><span class="pre">slurm.py</span></code>’s only job is knowing
+when the queue has drained, and cancelling this run’s jobs that SLURM reports
+as <code class="docutils literal notranslate"><span class="pre">DependencyNeverSatisfied</span></code>; <code class="docutils literal notranslate"><span class="pre">wait_for_user_jobs</span></code> adds their IDs to an
+optional <code class="docutils literal notranslate"><span class="pre">cancelled</span></code> set so <code class="docutils literal notranslate"><span class="pre">automation.py</span></code> can record them.</p>
+<p><code class="docutils literal notranslate"><span class="pre">squeue</span></code> is called without <code class="docutils literal notranslate"><span class="pre">check=False</span></code>, so a failed call raises instead of
+returning the empty output that would read as an empty queue. A wait tolerates
+<code class="docutils literal notranslate"><span class="pre">MAX_CONSECUTIVE_POLL_FAILURES</span> <span class="pre">-</span> <span class="pre">1</span></code> failed polls in a row and then raises, and
+on resume <code class="docutils literal notranslate"><span class="pre">_clear_stale_status_files</span></code> leaves every status file alone when the
+queue cannot be read, since it cannot tell a stale <code class="docutils literal notranslate"><span class="pre">WAITING</span></code> from a live one.</p>
+</section>
+<section id="validation-three-checks-in-order">
+<h2>Validation: three checks, in order<a class="headerlink" href="#validation-three-checks-in-order" title="Link to this heading"></a></h2>
+<p><code class="xref py py-mod docutils literal notranslate"><span class="pre">tests.cfg_suite.validate</span></code> is where “the jobs ran” becomes “the run
+passed.” It performs exactly three checks, in this order, because each one
+only means something once the one before it has passed:</p>
+<ol class="arabic simple">
+<li><p>Every job’s own status files report <code class="docutils literal notranslate"><span class="pre">OK</span></code>. If a job never finished
+cleanly, nothing downstream of it is trustworthy, so this check runs
+first.</p></li>
+<li><p>The integration test suite (<code class="docutils literal notranslate"><span class="pre">INTEGRATION_TEST_FILES</span></code> from <code class="docutils literal notranslate"><span class="pre">params.py</span></code>,
+in the documented order) passes. <code class="docutils literal notranslate"><span class="pre">integration_test_files_for_tasks</span></code> runs
+it only for a full task selection, and drops <code class="docutils literal notranslate"><span class="pre">test_bundles.py</span></code> when no
+bundles cfg is selected; the dropped file is recorded in
+<code class="docutils literal notranslate"><span class="pre">pytest_skipped</span></code>.</p></li>
+<li><p>The image checker – submitted as its own batch job, since it needs a
+compute node that the orchestration process itself does not hold –
+finds no differences that need review.</p></li>
+</ol>
+<p>A failure at any step produces one of the <code class="docutils literal notranslate"><span class="pre">FAILURE_STAGES</span></code> named earlier,
+and validation stops there rather than continuing to check things whose
+results would not mean anything yet.</p>
+</section>
+<section id="attributing-image-differences-to-the-environment">
+<h2>Attributing image differences to the environment<a class="headerlink" href="#attributing-image-differences-to-the-environment" title="Link to this heading"></a></h2>
+<p><code class="xref py py-mod docutils literal notranslate"><span class="pre">tests.cfg_suite.envdiff</span></code> answers a single question: <em>did the
+environment change between this run and the baseline it is being compared
+against?</em> That question has to be answered before an image difference can be
+interpreted at all, because the same pixel difference means two different
+things depending on the answer:</p>
+<ul class="simple">
+<li><p>If the environment is identical, a difference is attributable to the code
+under test.</p></li>
+<li><p>If the environment changed on purpose (a fresh <code class="docutils literal notranslate"><span class="pre">dev</span></code> solve, see <a class="reference internal" href="#three-kinds-of-environment">Three
+kinds of environment</a>), the difference may simply be a dependency that
+moved – here the <em>package list</em> is the finding, not the plot.</p></li>
+<li><p>If the run asked to reproduce the baseline’s environment and it still
+came out different, the reproduction did not take, and no conclusion about
+the code can be drawn from the images until that is fixed.</p></li>
+</ul>
+<p>It works by parsing <code class="docutils literal notranslate"><span class="pre">conda</span> <span class="pre">env</span> <span class="pre">export</span></code> output into package lists and
+diffing them, deliberately ignoring the <code class="docutils literal notranslate"><span class="pre">name:</span></code> and <code class="docutils literal notranslate"><span class="pre">prefix:</span></code> fields –
+every run’s environment has a unique name and path by construction, so
+comparing those would bury every real package difference under noise that is
+never meaningful. For a baseline that ran under E3SM-Unified (no per-run
+export to diff against), it falls back to the <code class="docutils literal notranslate"><span class="pre">conda</span> <span class="pre">list</span></code> captured in that
+baseline’s <code class="docutils literal notranslate"><span class="pre">env_descriptions/&lt;task&gt;.txt</span></code> and compares by version only.</p>
+<p>This diff is not just a validation detail – it is surfaced to a human
+reviewer twice: once per task in the diff viewer (see <a class="reference internal" href="#a-self-contained-viewer-for-image-diffs">A self-contained
+viewer for image diffs</a>) and once in the Markdown report’s own
+<code class="docutils literal notranslate"><span class="pre">##</span> <span class="pre">Environment</span></code> section, both ahead of the actual results, because it
+changes how everything below should be read.</p>
+</section>
+<section id="provenance-what-a-baseline-is-allowed-to-assume-about-itself">
+<h2>Provenance: what a baseline is allowed to assume about itself<a class="headerlink" href="#provenance-what-a-baseline-is-allowed-to-assume-about-itself" title="Link to this heading"></a></h2>
+<p><code class="xref py py-mod docutils literal notranslate"><span class="pre">tests.cfg_suite.provenance</span></code> writes two things:</p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">env_description.txt</span></code>, one per task</dt><dd><p>This is copied alongside that task’s output and, when a run is
+promoted, becomes part of the expected-results directory future runs
+compare against. A later run’s <code class="docutils literal notranslate"><span class="pre">envdiff</span></code> reads its <code class="docutils literal notranslate"><span class="pre">Generated:</span></code> line
+back out to know how old a baseline’s environment is. That makes this
+file’s line format a <strong>contract with every already-promoted baseline on
+disk</strong>: reordering or renaming lines in it breaks <code class="docutils literal notranslate"><span class="pre">envdiff</span></code> for every
+existing baseline, not just future ones, which is why the module’s
+docstring calls this out explicitly.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">manifest.json</span></code>, one per run</dt><dd><p>The machine-readable record of exactly what a run tested: resolved SHAs,
+which environment mode each repository used, which cfgs and tasks were
+selected. <code class="docutils literal notranslate"><span class="pre">promote.py</span></code> reads this back to decide whether a run is even
+eligible to become a baseline (see below) – a promotion is a judgment
+about a specific manifest, not about whatever is currently on a branch.</p>
+</dd>
+</dl>
+</section>
+<section id="reports-that-cannot-fail">
+<h2>Reports that cannot fail<a class="headerlink" href="#reports-that-cannot-fail" title="Link to this heading"></a></h2>
+<p><code class="xref py py-mod docutils literal notranslate"><span class="pre">tests.cfg_suite.report</span></code> renders <code class="docutils literal notranslate"><span class="pre">cfg-suite-report.json</span></code> (for
+other tooling) and <code class="docutils literal notranslate"><span class="pre">cfg-suite-report.md</span></code> (pasted into the weekly
+testing log) from whatever is in <code class="docutils literal notranslate"><span class="pre">status.json</span></code>, <code class="docutils literal notranslate"><span class="pre">manifest.json</span></code>, and the
+validation results at the point the run stopped. Its guiding rule is in its
+own docstring: rendering must never raise because an input is missing,
+because the run that died before producing some artifact is exactly the run
+whose report a maintainer most needs to read. Every lookup into the
+accumulated state is written to degrade to “not available” rather than
+propagate a <code class="docutils literal notranslate"><span class="pre">KeyError</span></code> up through <code class="docutils literal notranslate"><span class="pre">automation.py</span></code>’s final step.</p>
+<p>The image section embeds the run’s <code class="docutils literal notranslate"><span class="pre">test_images_summary_&lt;tag&gt;.md</span></code> and then,
+through <code class="xref py py-mod docutils literal notranslate"><span class="pre">tests.integration.image_summary_report</span></code>, the same rows filtered
+to those with a nonzero <code class="docutils literal notranslate"><span class="pre">Total</span> <span class="pre">needing</span> <span class="pre">attention</span></code> and grouped by task. That
+module parses the table <code class="docutils literal notranslate"><span class="pre">construct_markdown_summary_table</span></code> writes, and a test
+feeds it that function’s real output, so a renamed column fails in CI rather
+than silently emptying the section. An unreadable summary file just leaves the
+two tables out.</p>
+<p>The image checker only ever walked the baseline’s image list, so an image the
+baseline did not name was invisible. <code class="docutils literal notranslate"><span class="pre">_check_mismatched_images</span></code> now also
+walks the task’s images in this run and takes the set difference, giving
+<code class="docutils literal notranslate"><span class="pre">Results.file_list_new</span></code> and <code class="docutils literal notranslate"><span class="pre">new_images.txt</span></code>. This is deliberately not a
+severity: <code class="docutils literal notranslate"><span class="pre">image_scores.json</span></code>, <code class="docutils literal notranslate"><span class="pre">count_severities</span></code> and “Total needing
+attention” know nothing about it, so a new image cannot fail a check by
+accident. A task with no baseline goes through the same path, with every image
+new, so “the whole task is new” and “one image is new” read the same. The
+viewer reads <code class="docutils literal notranslate"><span class="pre">new_images.txt</span></code> for the <code class="docutils literal notranslate"><span class="pre">New</span></code> column and the page section,
+and counts a task that has only that file as <em>not compared</em>.</p>
+</section>
+<section id="a-self-contained-viewer-for-image-diffs">
+<h2>A self-contained viewer for image diffs<a class="headerlink" href="#a-self-contained-viewer-for-image-diffs" title="Link to this heading"></a></h2>
+<p>The image checker already writes <code class="docutils literal notranslate"><span class="pre">&lt;n&gt;_actual.png</span></code>, <code class="docutils literal notranslate"><span class="pre">&lt;n&gt;_expected.png</span></code>,
+<code class="docutils literal notranslate"><span class="pre">&lt;n&gt;_diff.png</span></code>, and <code class="docutils literal notranslate"><span class="pre">image_scores.json</span></code> into a web-served directory –
+that part is not new. What <code class="xref py py-mod docutils literal notranslate"><span class="pre">tests.cfg_suite.viewer</span></code> adds is an
+<code class="docutils literal notranslate"><span class="pre">index.html</span></code> rendered beside them that turns that into something a
+reviewer can actually use: each changed plot next to its baseline and diff,
+worst severity first, filterable.</p>
+<p>It is written to be fully self-contained – no external stylesheet or
+script tag – because the portal that serves the run directory serves static
+files only; anything the page needed from elsewhere simply would not load.
+This is also why the page leads with the environment-diff panel described in
+<a class="reference internal" href="#attributing-image-differences-to-the-environment">Attributing image differences to the environment</a>, opened by default when
+a reproduction did not take: that is the one piece of context that changes
+how a reviewer should read every image below it.</p>
+</section>
+<section id="promotion-is-a-pointer-not-a-copy">
+<h2>Promotion is a pointer, not a copy<a class="headerlink" href="#promotion-is-a-pointer-not-a-copy" title="Link to this heading"></a></h2>
+<p>A run directory, once it exists, already <em>is</em> valid baseline material – its
+<code class="docutils literal notranslate"><span class="pre">www/</span></code> tree holds the plots, its <code class="docutils literal notranslate"><span class="pre">image_lists</span></code> and <code class="docutils literal notranslate"><span class="pre">settings</span></code>
+directories describe what it produced. <code class="xref py py-mod docutils literal notranslate"><span class="pre">tests.cfg_suite.promote</span></code>
+therefore never copies anything: promoting a run means pointing
+<code class="docutils literal notranslate"><span class="pre">baselines/latest-&lt;channel&gt;</span></code> at that run’s directory. That makes promotion
+atomic and instant regardless of how many images a run produced, and it
+means the previous baseline is simply the run it used to point at –
+rolling back is promoting that run again, not restoring anything from a
+backup.</p>
+<p>Because nothing is copied, <code class="docutils literal notranslate"><span class="pre">promote.py</span></code> has to be strict about what it
+will point a channel at: it reads the candidate run’s own report (did it
+pass?) and manifest (did it come from <code class="docutils literal notranslate"><span class="pre">main</span></code>, not a feature branch?)
+rather than trusting a flag on the command line, so a promotion cannot claim
+something the run itself does not support. <code class="docutils literal notranslate"><span class="pre">--allow-failed</span></code> exists for the
+legitimate case where a dependency improved a plot on purpose, but it is a
+deliberate override of that check, not a different code path around it –
+and it is meant to follow reading the diff viewer, not replace it.</p>
+<p>Release snapshots (<code class="docutils literal notranslate"><span class="pre">--channel</span> <span class="pre">unified_1.13.0</span></code>) are handled the same way:
+another named pointer, not another copy of the run.</p>
+<p><code class="xref py py-mod docutils literal notranslate"><span class="pre">tests.cfg_suite.seed_baseline</span></code> makes the first such run when there is no
+earlier run to promote: it assembles a run directory (<code class="docutils literal notranslate"><span class="pre">www</span></code> case directories,
+<code class="docutils literal notranslate"><span class="pre">image_lists</span></code>, <code class="docutils literal notranslate"><span class="pre">settings</span></code>, <code class="docutils literal notranslate"><span class="pre">env_descriptions</span></code> and a <code class="docutils literal notranslate"><span class="pre">manifest.json</span></code>)
+from older <code class="docutils literal notranslate"><span class="pre">zppy_test_resources</span></code> expected results, then points a channel at it
+the same atomic way. It writes <code class="docutils literal notranslate"><span class="pre">&quot;tasks&quot;:</span> <span class="pre">[]</span></code>, which tells
+<code class="docutils literal notranslate"><span class="pre">_record_baseline</span></code> not to second-guess which tasks the baseline covers, since
+older results did not record that. By default its run links to the source
+directory, so the baseline is only as durable as that directory – the same
+property every promoted run has – and <code class="docutils literal notranslate"><span class="pre">--copy</span></code> removes the dependency.
+It refuses to repoint an existing channel unless asked to.</p>
+<p>Pruning (<code class="docutils literal notranslate"><span class="pre">promote.py</span> <span class="pre">prune</span></code>) deletes run directories that no channel
+currently points at, oldest first, and reports what it would delete before
+<code class="docutils literal notranslate"><span class="pre">--delete</span></code> makes it permanent – consistent with every run directory being
+immutable right up until it is removed entirely.</p>
+</section>
+<section id="running-unattended-the-scheduled-controller">
+<h2>Running unattended: the scheduled controller<a class="headerlink" href="#running-unattended-the-scheduled-controller" title="Link to this heading"></a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">cfg-suite-controller.sh</span></code> is deliberately thin: it sources an
+operator-specific config file (<code class="docutils literal notranslate"><span class="pre">cfg-suite.config.env.template</span></code>, which
+is meant to be copied outside the repository, since it names machine
+accounts and filesystem paths), takes a lock for the duration of the run so a
+second cron firing exits immediately instead of overlapping a still-running
+one, and then calls <code class="docutils literal notranslate"><span class="pre">tests.cfg_suite.automation</span></code> with that
+configuration. All of the actual orchestration logic stays in the Python
+package described above; the shell script’s only job is to make the Python
+entry point safe to invoke unattended from cron.</p>
+<p><code class="docutils literal notranslate"><span class="pre">cfg-suite.crontab.template</span></code> installs a weekly Monday firing. The
+<code class="docutils literal notranslate"><span class="pre">WEEK_PARITY</span></code> setting (<code class="docutils literal notranslate"><span class="pre">any</span></code> / <code class="docutils literal notranslate"><span class="pre">even</span></code> / <code class="docutils literal notranslate"><span class="pre">odd</span></code>) exists because plain
+cron cannot express “every second Monday” across month boundaries on its
+own – gating down to biweekly is done in the controller’s own logic, not by
+trying to encode it in the crontab syntax. <code class="docutils literal notranslate"><span class="pre">tests/test_cfg_suite_schedule.py</span></code>
+checks both files statically (for example, that the controller actually
+requires each configuration variable it depends on) rather than by running
+cron, since the whole point of this layer is code that runs unattended where
+a mistake is otherwise discovered a week later by a run that silently never
+happened.</p>
+</section>
+<section id="how-the-generated-cfgs-stay-out-of-hand-edits">
+<h2>How the generated cfgs stay out of hand edits<a class="headerlink" href="#how-the-generated-cfgs-stay-out-of-hand-edits" title="Link to this heading"></a></h2>
+<p>Before this change, generating a test cfg meant editing
+<code class="docutils literal notranslate"><span class="pre">TEST_SPECIFICS</span></code> in <code class="docutils literal notranslate"><span class="pre">tests/integration/utils.py</span></code> by hand, or rewriting
+it with regex from a driver script. <code class="docutils literal notranslate"><span class="pre">tests.integration.utils.build_specifics</span></code>
+replaces both: it takes keyword overrides and returns a settings dict with
+<code class="docutils literal notranslate"><span class="pre">TEST_SPECIFICS</span></code>’s defaults filled in underneath whatever was passed,
+instead of mutating the module-level dict in place.
+<code class="docutils literal notranslate"><span class="pre">tests/test_cfg_suite_cfg_generation.py</span></code> checks both ends of that: that
+calling it with nothing reproduces <code class="docutils literal notranslate"><span class="pre">TEST_SPECIFICS</span></code> exactly, and that
+passing one field overrides only that field. <code class="docutils literal notranslate"><span class="pre">automation.py</span></code> calls this
+directly; a one-off manual run can still call the same function, or still
+edit <code class="docutils literal notranslate"><span class="pre">TEST_SPECIFICS</span></code> by hand and run the module directly, since
+<code class="docutils literal notranslate"><span class="pre">build_specifics</span></code> is additive rather than a replacement for that older
+path.</p>
+</section>
+<section id="testing-this-package">
+<h2>Testing this package<a class="headerlink" href="#testing-this-package" title="Link to this heading"></a></h2>
+<p>Every module above has a matching <code class="docutils literal notranslate"><span class="pre">tests/test_cfg_suite_&lt;module&gt;.py</span></code>,
+built around the subprocess seam described in <a class="reference internal" href="#one-subprocess-seam">One subprocess seam</a>:
+replace <code class="docutils literal notranslate"><span class="pre">run_command</span></code> with a stub that records its arguments (and, where
+needed, returns canned output or raises <code class="docutils literal notranslate"><span class="pre">CommandError</span></code>), call the function
+under test, and assert on what it would have run or what it returned. None
+of these tests touch a real git repository, conda installation, or SLURM
+queue.</p>
+<p><code class="docutils literal notranslate"><span class="pre">tests/test_weekly_cfgs.py</span></code> is the exception – it is a consistency check
+on data (the cfg table against the template files on disk) rather than a
+test of a function’s behavior, for the reasons covered in <a class="reference internal" href="#the-weekly-cfg-table">The weekly cfg
+table</a>.</p>
+<p>The CI change in <code class="docutils literal notranslate"><span class="pre">.github/workflows/build_workflow.yml</span></code> that runs
+<code class="docutils literal notranslate"><span class="pre">tests/images</span></code> alongside the existing <code class="docutils literal notranslate"><span class="pre">tests/test_*.py</span></code> is part of the
+same picture: the cfg suite’s <code class="docutils literal notranslate"><span class="pre">validate</span></code> stage relies on the image
+checker to produce a trustworthy verdict, so the image checker’s own unit
+tests have to pass on every pull request, not just get exercised incidentally
+during a weekly run.</p>
+</section>
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="update_expected_results.html" class="btn btn-neutral float-left" title="Updating expected results" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="../releases/index.html" class="btn btn-neutral float-right" title="How to Prepare a Release" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2021, E3SM.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  
+<div class="rst-versions" data-toggle="rst-versions" role="note" aria-label="versions">
+  <span class="rst-current-version" data-toggle="rst-current-version">
+    <span class="fa fa-book"> Other Versions</span>
+    v: main
+    <span class="fa fa-caret-down"></span>
+  </span>
+  <div class="rst-other-versions">
+    <dl>
+      <dt>Tags</dt>
+      <dd><a href="../../../v1.0.0/index.html">v1.0.0</a></dd>
+      <dd><a href="../../../v1.1.0/index.html">v1.1.0</a></dd>
+      <dd><a href="../../../v2.0.0/index.html">v2.0.0</a></dd>
+      <dd><a href="../../../v2.1.0/index.html">v2.1.0</a></dd>
+      <dd><a href="../../../v2.2.0/index.html">v2.2.0</a></dd>
+      <dd><a href="../../../v2.3.0/index.html">v2.3.0</a></dd>
+      <dd><a href="../../../v2.3.1/index.html">v2.3.1</a></dd>
+      <dd><a href="../../../v2.4.0/index.html">v2.4.0</a></dd>
+      <dd><a href="../../../v2.5.0/index.html">v2.5.0</a></dd>
+      <dd><a href="../../../v3.0.0/index.html">v3.0.0</a></dd>
+      <dd><a href="../../../v3.1.0/index.html">v3.1.0</a></dd>
+      <dd><a href="../../../v3.2.0/index.html">v3.2.0</a></dd>
+      <dd><a href="../../../v3.3.0/index.html">v3.3.0</a></dd>
+    </dl>
+    <dl>
+      <dt>Branches</dt>
+      <dd><a href="cfg_suite_internals.html">main</a></dd>
+    </dl>
+  </div>
+</div><script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

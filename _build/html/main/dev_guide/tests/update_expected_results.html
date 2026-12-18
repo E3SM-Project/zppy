@@ -6,7 +6,7 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Updating expected results for the tests &mdash; zppy  documentation</title>
+  <title>Updating expected results &mdash; zppy  documentation</title>
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=b86133f3" />
       <link rel="stylesheet" type="text/css" href="../../_static/css/theme.css?v=9edc463e" />
 
@@ -19,7 +19,7 @@
     <script src="../../_static/js/theme.js"></script>
     <link rel="index" title="Index" href="../../genindex.html" />
     <link rel="search" title="Search" href="../../search.html" />
-    <link rel="next" title="How to Prepare a Release" href="../releases/index.html" />
+    <link rel="next" title="Inside the cfg suite test" href="cfg_suite_internals.html" />
     <link rel="prev" title="Reviewing image checks" href="image_checking.html" />
     <link href="../../_static/style.css" rel="stylesheet" type="text/css">
 
@@ -60,11 +60,17 @@
 <li class="toctree-l3"><a class="reference internal" href="manual_test.html">Manually testing zppy</a></li>
 <li class="toctree-l3"><a class="reference internal" href="automated_test.html">Automated testing of zppy</a></li>
 <li class="toctree-l3"><a class="reference internal" href="image_checking.html">Reviewing image checks</a></li>
-<li class="toctree-l3 current"><a class="current reference internal" href="#">Updating expected results for the tests</a><ul>
-<li class="toctree-l4"><a class="reference internal" href="#machine-specific-setup">Machine-specific setup</a></li>
-<li class="toctree-l4"><a class="reference internal" href="#process">Process</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">Updating expected results</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="#choosing-a-run-to-promote">Choosing a run to promote</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#promoting">Promoting</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#rolling-back">Rolling back</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#release-snapshots">Release snapshots</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#partial-updates">Partial updates</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#deleting-old-runs">Deleting old runs</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#comparing-against-something-other-than-latest-main">Comparing against something other than latest-main</a></li>
 </ul>
 </li>
+<li class="toctree-l3"><a class="reference internal" href="cfg_suite_internals.html">Inside the cfg suite test</a></li>
 </ul>
 </li>
 <li class="toctree-l2"><a class="reference internal" href="../releases/index.html">How to Prepare a Release</a></li>
@@ -91,7 +97,7 @@
       <li><a href="../../index.html" class="icon icon-home" aria-label="Home"></a></li>
           <li class="breadcrumb-item"><a href="../index.html">Developer Guide</a></li>
           <li class="breadcrumb-item"><a href="index.html">Tests</a></li>
-      <li class="breadcrumb-item active">Updating expected results for the tests</li>
+      <li class="breadcrumb-item active">Updating expected results</li>
       <li class="wy-breadcrumbs-aside">
             <a href="../../_sources/dev_guide/tests/update_expected_results.rst.txt" rel="nofollow"> View page source</a>
       </li>
@@ -101,106 +107,113 @@
           <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
            <div itemprop="articleBody">
              
-  <section id="updating-expected-results-for-the-tests">
-<span id="updating-expected-results"></span><h1>Updating expected results for the tests<a class="headerlink" href="#updating-expected-results-for-the-tests" title="Link to this heading"></a></h1>
-<section id="machine-specific-setup">
-<h2>Machine-specific setup<a class="headerlink" href="#machine-specific-setup" title="Link to this heading"></a></h2>
-<p>Chrysalis:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nv">machine_name</span><span class="o">=</span>chrysalis
-<span class="nv">repo_parent_dir</span><span class="o">=</span>~/ez/<span class="w"> </span><span class="c1"># Or wherever you keep your repos</span>
-<span class="nv">expected_results_dir</span><span class="o">=</span>/lcrc/group/e3sm/public_html/zppy_test_resources
-<span class="nv">expected_results_records_dir</span><span class="o">=</span>/lcrc/group/e3sm/public_html/zppy_test_resources_previous
-
-launch_compute_node<span class="o">()</span>
-<span class="o">{</span>
-<span class="w">    </span>salloc<span class="w"> </span>--nodes<span class="o">=</span><span class="m">1</span><span class="w"> </span>--partition<span class="o">=</span>debug<span class="w"> </span>--time<span class="o">=</span><span class="m">02</span>:00:00<span class="w"> </span>--account<span class="o">=</span>e3sm
-<span class="o">}</span>
+  <section id="updating-expected-results">
+<span id="id1"></span><h1>Updating expected results<a class="headerlink" href="#updating-expected-results" title="Link to this heading"></a></h1>
+<p>Expected results are not a copy of a run. They <em>are</em> a run: the cfg suite
+test writes each run into its own immutable directory, and promotion points
+<code class="docutils literal notranslate"><span class="pre">baselines/latest-main</span></code> at one of them.</p>
+<p>That has three consequences worth knowing before you promote anything:</p>
+<ul class="simple">
+<li><p>Promotion is instant and atomic, however many images the run produced.</p></li>
+<li><p>The previous baseline is not destroyed. It is still a run directory sitting
+beside the new one, so rolling back is promoting it again.</p></li>
+<li><p>There is nothing to archive by hand beforehand.</p></li>
+</ul>
+<section id="choosing-a-run-to-promote">
+<h2>Choosing a run to promote<a class="headerlink" href="#choosing-a-run-to-promote" title="Link to this heading"></a></h2>
+<p>List what is promoted now, and what the run you are considering contains:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.promote<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span>show
+ls<span class="w"> </span>/lcrc/group/e3sm/public_html/zppy_complete_run/runs
 </pre></div>
 </div>
-<p>Compy:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nv">machine_name</span><span class="o">=</span>compy
-<span class="nv">repo_parent_dir</span><span class="o">=</span>~/ez/<span class="w"> </span><span class="c1"># Or wherever you keep your repos</span>
-<span class="nv">expected_results_dir</span><span class="o">=</span>/compyfs/www/zppy_test_resources
-<span class="nv">expected_results_records_dir</span><span class="o">=</span>/compyfs/fors729/zppy_test_resources_previous
-
-launch_compute_node<span class="o">()</span>
-<span class="o">{</span>
-<span class="w">    </span>salloc<span class="w"> </span>--nodes<span class="o">=</span><span class="m">1</span><span class="w"> </span>--partition<span class="o">=</span>short<span class="w"> </span>--time<span class="o">=</span><span class="m">01</span>:00:00<span class="w"> </span>--account<span class="o">=</span>e3sm
-<span class="o">}</span>
+<p>Read the run’s report before promoting it. If images changed, open the diff
+viewer the run produced and confirm each change is one you meant to accept –
+see <a class="reference internal" href="image_checking.html#image-checking"><span class="std std-ref">Reviewing image checks</span></a> for how to read severities.</p>
+</section>
+<section id="promoting">
+<h2>Promoting<a class="headerlink" href="#promoting" title="Link to this heading"></a></h2>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.promote<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span>run<span class="w"> </span>20260918_000001
 </pre></div>
 </div>
-<p>Note that Compy doesn’t give write access to <code class="docutils literal notranslate"><span class="pre">/compyfs/www/</span></code>, so we can’t add a new directory there. That’s why <code class="docutils literal notranslate"><span class="pre">zppy_test_resources_previous</span></code> is in a separate path.</p>
-<p>Perlmutter:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nv">machine_name</span><span class="o">=</span>pm-cpu
-<span class="nv">repo_parent_dir</span><span class="o">=</span>~/ez/<span class="w"> </span><span class="c1"># Or wherever you keep your repos</span>
-<span class="nv">expected_results_dir</span><span class="o">=</span>/global/cfs/cdirs/e3sm/www/zppy_test_resources
-<span class="nv">expected_results_records_dir</span><span class="o">=</span>/global/cfs/cdirs/e3sm/www/zppy_test_resources_previous
-
-launch_compute_node<span class="o">()</span>
-<span class="o">{</span>
-<span class="w">    </span>salloc<span class="w"> </span>--nodes<span class="o">=</span><span class="m">1</span><span class="w"> </span>--qos<span class="o">=</span>interactive<span class="w"> </span>--time<span class="o">=</span><span class="m">01</span>:00:00<span class="w"> </span>--constraint<span class="o">=</span>cpu<span class="w"> </span>--account<span class="o">=</span>e3sm
-<span class="o">}</span>
+<p>Promotion reads the run’s own report and manifest rather than trusting the
+command line, and refuses a run that did not pass or that was built from a
+feature branch.</p>
+<p>When a dependency legitimately changes a plot, the run will not have passed –
+that is the normal case for updating expected results. Promote it deliberately:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.promote<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span>run<span class="w"> </span>20260918_000001<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--allow-failed
+</pre></div>
+</div>
+<p>Use <code class="docutils literal notranslate"><span class="pre">--allow-failed</span></code> after reviewing the differences, not instead of it.</p>
+</section>
+<section id="rolling-back">
+<h2>Rolling back<a class="headerlink" href="#rolling-back" title="Link to this heading"></a></h2>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.promote<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span>run<span class="w"> </span>20260911_000001
 </pre></div>
 </div>
 </section>
-<section id="process">
-<h2>Process<a class="headerlink" href="#process" title="Link to this heading"></a></h2>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># First, let's copy over the old expected results #############################</span>
-cp<span class="w"> </span>-r<span class="w"> </span><span class="si">${</span><span class="nv">expected_results_dir</span><span class="si">}</span><span class="w"> </span><span class="si">${</span><span class="nv">expected_results_records_dir</span><span class="si">}</span>/expected_results_until_yyyymmdd
-<span class="c1"># Use today's date</span>
-<span class="c1"># Chrysalis -- takes between 20 and 60 minutes</span>
-
-<span class="c1"># Second, update the expected results #########################################</span>
-<span class="c1"># Let's update the simpler tests' results first:</span>
-<span class="nb">cd</span><span class="w"> </span><span class="si">${</span><span class="nv">repo_parent_dir</span><span class="si">}</span>/zppy
-git<span class="w"> </span>status
-<span class="c1"># You might have changed branches since you ran the tests.</span>
-<span class="c1"># Make sure you're now back on the correct branch: test-zppy-yyyymmdd</span>
-<span class="c1"># Also confirm you're back in the correct env: zppy-yyyymmdd or the Unified env</span>
-
-<span class="c1"># Make sure the update script permissions are set up</span>
-chmod<span class="w"> </span><span class="m">755</span><span class="w"> </span>tests/integration/generated/update_bash_generation_expected_files_<span class="si">${</span><span class="nv">machine_name</span><span class="si">}</span>.sh
-chmod<span class="w"> </span><span class="m">755</span><span class="w"> </span>tests/integration/generated/update_campaign_expected_files_<span class="si">${</span><span class="nv">machine_name</span><span class="si">}</span>.sh
-chmod<span class="w"> </span><span class="m">755</span><span class="w"> </span>tests/integration/generated/update_defaults_expected_files_<span class="si">${</span><span class="nv">machine_name</span><span class="si">}</span>.sh
-chmod<span class="w"> </span><span class="m">755</span><span class="w"> </span>tests/integration/generated/update_weekly_expected_files_<span class="si">${</span><span class="nv">machine_name</span><span class="si">}</span>.sh
-
-<span class="c1"># These scripts update the expected results and re-run the tests:</span>
-./tests/integration/generated/update_bash_generation_expected_files_<span class="si">${</span><span class="nv">machine_name</span><span class="si">}</span>.sh
-./tests/integration/generated/update_campaign_expected_files_<span class="si">${</span><span class="nv">machine_name</span><span class="si">}</span>.sh
-./tests/integration/generated/update_defaults_expected_files_<span class="si">${</span><span class="nv">machine_name</span><span class="si">}</span>.sh
-
-<span class="c1"># This script only updates the expected results</span>
-./tests/integration/generated/update_weekly_expected_files_<span class="si">${</span><span class="nv">machine_name</span><span class="si">}</span>.sh
-<span class="c1"># Chrysalis -- takes about 40 minutes</span>
-<span class="c1"># Perlmutter -- takes about 25 minutes</span>
-ls<span class="w"> </span><span class="si">${</span><span class="nv">expected_results_dir</span><span class="si">}</span>
-<span class="c1"># Confirm there are expected results subdirs and image lists for each cfg</span>
-
-<span class="nb">cd</span><span class="w"> </span><span class="si">${</span><span class="nv">repo_parent_dir</span><span class="si">}</span>/zppy
-pytest<span class="w"> </span>tests/integration/test_bundles.py
-launch_compute_node
-
-start_bash_subshell
-<span class="c1"># EITHER:</span>
-<span class="c1"># Activate EITHER a dev environment or the Unified env:</span>
-conda<span class="w"> </span>activate<span class="w"> </span>zppy-yyyymmdd
-<span class="c1"># OR: the command from `activate_unified_env`</span>
-
-pytest<span class="w"> </span>tests/integration/test_images.py
-<span class="nb">exit</span><span class="w"> </span><span class="c1"># Exit bash shell</span>
-<span class="nb">exit</span><span class="w"> </span><span class="c1"># Exit compute note</span>
+<section id="release-snapshots">
+<h2>Release snapshots<a class="headerlink" href="#release-snapshots" title="Link to this heading"></a></h2>
+<p>A release snapshot is another channel pointing at the same kind of run, not
+another copy of the images:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.promote<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span>run<span class="w"> </span>20260918_000001<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--channel<span class="w"> </span>unified_1.13.0
 </pre></div>
 </div>
-<p>Only do this part if you’re updating the Official Results (i.e., the results we’d expect from a specific <code class="docutils literal notranslate"><span class="pre">zppy</span></code> version):</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nb">alias</span><span class="w"> </span><span class="nv">this_release</span><span class="o">=</span>unified_1.13.0<span class="w"> </span><span class="c1"># Or whatever the release is</span>
-
-<span class="c1"># Third, let's copy the expected results into a special official results dir ##</span>
-cp<span class="w"> </span>-r<span class="w"> </span><span class="si">${</span><span class="nv">expected_results_dir</span><span class="si">}</span><span class="w"> </span><span class="si">${</span><span class="nv">expected_results_records_dir</span><span class="si">}</span>/expected_results_for_<span class="si">${</span><span class="nv">this_release</span><span class="si">}</span>
-<span class="c1"># Compy -- takes about 1h20m</span>
-ls<span class="w"> </span><span class="si">${</span><span class="nv">expected_results_records_dir</span><span class="si">}</span>/expected_results_for_<span class="si">${</span><span class="nv">this_release</span><span class="si">}</span>
-<span class="c1"># Confirm there are expected results subdirs and image lists for each cfg</span>
+</section>
+<section id="partial-updates">
+<h2>Partial updates<a class="headerlink" href="#partial-updates" title="Link to this heading"></a></h2>
+<p>A channel’s baseline is its default run plus optional per-cfg/task overrides.
+Overrides point at whole immutable runs; no images or other results are copied.
+This lets a reviewed task be updated without changing the baseline used by
+other tasks:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.promote<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span>run<span class="w"> </span>20260918_000001<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--cfg<span class="w"> </span>weekly_comprehensive_v3<span class="w"> </span>--task<span class="w"> </span>pcmdi_diags
+python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.promote<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span>show
 </pre></div>
 </div>
+<p>The selected entries must have passed their job-status checks and, for plotting
+tasks, have a clean image comparison. A failure elsewhere in the run does not
+prevent promoting a passing entry. <code class="docutils literal notranslate"><span class="pre">--allow-failed</span></code> and <code class="docutils literal notranslate"><span class="pre">--allow-non-main</span></code>
+remain available after review. To roll an entry back, promote its previous run
+for the same <code class="docutils literal notranslate"><span class="pre">--cfg</span></code>/<code class="docutils literal notranslate"><span class="pre">--task</span></code> selection. Promoting a whole run without
+selectors updates the channel default and clears its overrides.</p>
+<p>To compare against a different run without changing channel defaults, select it
+when launching automation. Repeat <code class="docutils literal notranslate"><span class="pre">--baseline</span></code> to select task-wide or
+cfg/task-specific runs; exact cfg/task selections take precedence:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.automation<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--baseline<span class="w"> </span><span class="nv">pcmdi_diags</span><span class="o">=</span>20260911_000001<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--baseline<span class="w"> </span>weekly_comprehensive_v3:pcmdi_diags<span class="o">=</span>20260918_000001
+</pre></div>
+</div>
+<p>For <code class="docutils literal notranslate"><span class="pre">--env-type</span> <span class="pre">&lt;repo&gt;=baseline</span></code>, all selected tasks using the same repository
+environment must resolve to one baseline run. Automation stops with an error if
+they resolve to different runs.</p>
+</section>
+<section id="deleting-old-runs">
+<h2>Deleting old runs<a class="headerlink" href="#deleting-old-runs" title="Link to this heading"></a></h2>
+<p>Runs referenced by any channel’s default or overrides are kept indefinitely.
+Other runs are ordered by manifest creation time and subject to pruning:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># Reports what it would delete.</span>
+python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.promote<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span>prune<span class="w"> </span>--keep<span class="w"> </span><span class="m">8</span>
+<span class="c1"># Also restrict candidates to runs older than 60 days.</span>
+python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.promote<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span>prune<span class="w"> </span>--keep<span class="w"> </span><span class="m">8</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--older-than<span class="w"> </span><span class="m">60</span>
+<span class="c1"># Actually delete.</span>
+python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.promote<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span>prune<span class="w"> </span>--keep<span class="w"> </span><span class="m">8</span><span class="w"> </span>--delete
+</pre></div>
+</div>
+</section>
+<section id="comparing-against-something-other-than-latest-main">
+<h2>Comparing against something other than latest-main<a class="headerlink" href="#comparing-against-something-other-than-latest-main" title="Link to this heading"></a></h2>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.automation<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--baseline<span class="w"> </span><span class="nv">pcmdi_diags</span><span class="o">=</span>20260901_000001
+</pre></div>
+</div>
+<p>For cfg generation, <code class="docutils literal notranslate"><span class="pre">--baseline-dir</span></code> still selects a run directory directly.
+When running the image checker directly, set <code class="docutils literal notranslate"><span class="pre">ZPPY_CFG_SUITE_BASELINE</span></code>.
+Both mechanisms use that run for every task unless a more specific cfg/task
+selection is provided.</p>
 </section>
 </section>
 
@@ -209,7 +222,7 @@ ls<span class="w"> </span><span class="si">${</span><span class="nv">expected_re
           </div>
           <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
         <a href="image_checking.html" class="btn btn-neutral float-left" title="Reviewing image checks" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
-        <a href="../releases/index.html" class="btn btn-neutral float-right" title="How to Prepare a Release" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+        <a href="cfg_suite_internals.html" class="btn btn-neutral float-right" title="Inside the cfg suite test" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
     </div>
 
   <hr/>

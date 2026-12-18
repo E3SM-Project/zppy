@@ -19,7 +19,7 @@
     <script src="../../_static/js/theme.js"></script>
     <link rel="index" title="Index" href="../../genindex.html" />
     <link rel="search" title="Search" href="../../search.html" />
-    <link rel="next" title="Updating expected results for the tests" href="update_expected_results.html" />
+    <link rel="next" title="Updating expected results" href="update_expected_results.html" />
     <link rel="prev" title="Automated testing of zppy" href="automated_test.html" />
     <link href="../../_static/style.css" rel="stylesheet" type="text/css">
 
@@ -67,7 +67,8 @@
 <li class="toctree-l4"><a class="reference internal" href="#a-note-on-small-changes">A note on small changes</a></li>
 </ul>
 </li>
-<li class="toctree-l3"><a class="reference internal" href="update_expected_results.html">Updating expected results for the tests</a></li>
+<li class="toctree-l3"><a class="reference internal" href="update_expected_results.html">Updating expected results</a></li>
+<li class="toctree-l3"><a class="reference internal" href="cfg_suite_internals.html">Inside the cfg suite test</a></li>
 </ul>
 </li>
 <li class="toctree-l2"><a class="reference internal" href="../releases/index.html">How to Prepare a Release</a></li>
@@ -186,6 +187,13 @@ likely cause, then every image needing review, worst first.</p>
 <dt><code class="docutils literal notranslate"><span class="pre">image_scores.json</span></code></dt><dd><p>The same information as raw numbers, one entry per image. Useful for
 re-examining thresholds without re-running the comparison.</p>
 </dd>
+<dt><code class="docutils literal notranslate"><span class="pre">new_images.txt</span></code></dt><dd><p>Images this run produced that the baseline’s image list does not name:
+a new diagnostic, or an output that moved to another filename (the old
+name is then also reported as <code class="docutils literal notranslate"><span class="pre">MISSING</span></code>). There is nothing to compare
+them against, so they get no severity, are not counted as needing review,
+and do not fail the test. A task with no baseline at all lists every image
+here. Written only when there is something to list.</p>
+</dd>
 <dt><code class="docutils literal notranslate"><span class="pre">cosmetic_sample/&lt;task&gt;/image_diff_grid.pdf</span></code></dt><dd><p>The most-different images that were called cosmetic, so that verdict can
 be checked rather than trusted. Only the first twenty are rendered;
 <code class="docutils literal notranslate"><span class="pre">severity_report.txt</span></code> lists all of them. They are the ones closest to
@@ -232,7 +240,7 @@ place where a low rank does not mean a small problem.</p>
           </div>
           <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
         <a href="automated_test.html" class="btn btn-neutral float-left" title="Automated testing of zppy" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
-        <a href="update_expected_results.html" class="btn btn-neutral float-right" title="Updating expected results for the tests" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+        <a href="update_expected_results.html" class="btn btn-neutral float-right" title="Updating expected results" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
     </div>
 
   <hr/>

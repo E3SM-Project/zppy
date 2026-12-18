@@ -70,7 +70,8 @@
 </li>
 <li class="toctree-l3"><a class="reference internal" href="automated_test.html">Automated testing of zppy</a></li>
 <li class="toctree-l3"><a class="reference internal" href="image_checking.html">Reviewing image checks</a></li>
-<li class="toctree-l3"><a class="reference internal" href="update_expected_results.html">Updating expected results for the tests</a></li>
+<li class="toctree-l3"><a class="reference internal" href="update_expected_results.html">Updating expected results</a></li>
+<li class="toctree-l3"><a class="reference internal" href="cfg_suite_internals.html">Inside the cfg suite test</a></li>
 </ul>
 </li>
 <li class="toctree-l2"><a class="reference internal" href="../releases/index.html">How to Prepare a Release</a></li>
@@ -110,6 +111,25 @@
   <section id="manually-testing-zppy">
 <span id="id1"></span><h1>Manually testing zppy<a class="headerlink" href="#manually-testing-zppy" title="Link to this heading"></a></h1>
 <p>Follow the steps below to test <code class="docutils literal notranslate"><span class="pre">zppy</span></code>. As you do so, please produce a Markdown report summarizing your results.</p>
+<div class="admonition warning">
+<p class="admonition-title">Warning</p>
+<p>This page predates the shared run layout. Baselines are no longer a
+directory that gets overwritten (<code class="docutils literal notranslate"><span class="pre">zppy_test_resources</span></code>); each run writes
+into its own immutable directory and promotion points <code class="docutils literal notranslate"><span class="pre">latest-main</span></code> at
+one. Paths below that refer to <code class="docutils literal notranslate"><span class="pre">zppy_test_resources</span></code> and
+<code class="docutils literal notranslate"><span class="pre">zppy_test_resources_previous</span></code> describe the old scheme. See
+<a class="reference internal" href="update_expected_results.html#updating-expected-results"><span class="std std-ref">Updating expected results</span></a>.</p>
+</div>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p><a class="reference internal" href="automated_test.html#automated-testing-zppy"><span class="std std-ref">Automated testing of zppy</span></a> runs all of this with one command, and writes
+the Markdown report for you:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.automation<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span>--account<span class="w"> </span>e3sm
+</pre></div>
+</div>
+<p>This page remains the reference for what each step does, and is worth
+following when debugging a stage that keeps failing.</p>
+</div>
 <section id="step-1-determine-what-the-current-expected-results-are">
 <h2>Step 1: Determine what the current expected results are<a class="headerlink" href="#step-1-determine-what-the-current-expected-results-are" title="Link to this heading"></a></h2>
 <section id="machine-specific-setup">
@@ -390,17 +410,12 @@ pytest<span class="w"> </span>tests/test_*.py<span class="w"> </span><span class
     <span class="c1"># This is the environment setup for other tasks.</span>
     <span class="c1"># Leave as "" to use the latest Unified environment.</span>
     <span class="s2">"environment_commands"</span><span class="p">:</span> <span class="s2">"</span><span class="si">{env_cmd}</span><span class="s2">"</span><span class="p">,</span>
-    <span class="c1"># For a complete test, run the set of latest cfgs and at least one set of legacy cfgs</span>
+    <span class="c1"># For a complete test, run the latest cfgs and at least one legacy cfg</span>
     <span class="s2">"cfgs_to_run"</span><span class="p">:</span> <span class="p">[</span>
         <span class="s2">"weekly_bundles"</span><span class="p">,</span> <span class="c1"># Typically, we run on Chrysalis, Compy</span>
         <span class="s2">"weekly_comprehensive_v2"</span><span class="p">,</span> <span class="c1"># Typically, we run on Chrysalis, Compy</span>
         <span class="s2">"weekly_comprehensive_v3"</span><span class="p">,</span> <span class="c1"># Typically, we run on all 3 machines</span>
-        <span class="s2">"weekly_legacy_3.1.0_bundles"</span><span class="p">,</span> <span class="c1"># Typically, we run on Chrysalis</span>
-        <span class="s2">"weekly_legacy_3.1.0_comprehensive_v2"</span><span class="p">,</span> <span class="c1"># Typically, we run on Chrysalis</span>
-        <span class="s2">"weekly_legacy_3.1.0_comprehensive_v3"</span><span class="p">,</span> <span class="c1"># Typically, we run on Chrysalis</span>
-        <span class="s2">"weekly_legacy_3.0.0_bundles"</span><span class="p">,</span> <span class="c1"># Typically, we run on Chrysalis</span>
-        <span class="s2">"weekly_legacy_3.0.0_comprehensive_v2"</span><span class="p">,</span> <span class="c1"># Typically, we run on Chrysalis</span>
-        <span class="s2">"weekly_legacy_3.0.0_comprehensive_v3"</span><span class="p">,</span> <span class="c1"># Typically, we run on Chrysalis</span>
+        <span class="s2">"weekly_legacy_3.2.0_comprehensive_v3"</span><span class="p">,</span> <span class="c1"># Typically, we run on Chrysalis</span>
     <span class="p">],</span>
     <span class="s2">"tasks_to_run"</span><span class="p">:</span> <span class="p">[</span>
         <span class="s2">"e3sm_diags"</span><span class="p">,</span>
@@ -417,6 +432,10 @@ pytest<span class="w"> </span>tests/test_*.py<span class="w"> </span><span class
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>git<span class="w"> </span>diff<span class="w"> </span><span class="c1"># Check that the diff looks as you expect</span>
 python<span class="w"> </span>tests/integration/utils.py
 <span class="c1"># This will generate the actual test cfgs based off the templates.</span>
+<span class="c1"># To regenerate only the 3.2.0 legacy cfg on this machine:</span>
+python<span class="w"> </span>-m<span class="w"> </span>tests.integration.utils<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--cfg<span class="w"> </span>weekly_legacy_3.2.0_comprehensive_v3<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--unique-id<span class="w"> </span>test_zppy_yyyymmdd
 
 <span class="c1"># Set up an alias for checking jobs:</span>
 <span class="nb">alias</span><span class="w"> </span><span class="nv">sqa</span><span class="o">=</span><span class="s1">'squeue -o "%8u %.7a %.4D %.9P %7i %.2t %.10r %.10M %.10l %.8Q %j" --sort=P,-t,-p'</span>
@@ -434,12 +453,7 @@ zppy<span class="w"> </span>-c<span class="w"> </span>tests/integration/generate
 zppy<span class="w"> </span>-c<span class="w"> </span>tests/integration/generated/test_weekly_comprehensive_v2_chrysalis.cfg
 
 <span class="c1"># Typically run on Chrysalis:</span>
-zppy<span class="w"> </span>-c<span class="w"> </span>tests/integration/generated/test_weekly_legacy_3.1.0_bundles_chrysalis.cfg
-zppy<span class="w"> </span>-c<span class="w"> </span>tests/integration/generated/test_weekly_legacy_3.1.0_comprehensive_v2_chrysalis.cfg
-zppy<span class="w"> </span>-c<span class="w"> </span>tests/integration/generated/test_weekly_legacy_3.1.0_comprehensive_v3_chrysalis.cfg
-zppy<span class="w"> </span>-c<span class="w"> </span>tests/integration/generated/test_weekly_legacy_3.0.0_bundles_chrysalis.cfg
-zppy<span class="w"> </span>-c<span class="w"> </span>tests/integration/generated/test_weekly_legacy_3.0.0_comprehensive_v2_chrysalis.cfg
-zppy<span class="w"> </span>-c<span class="w"> </span>tests/integration/generated/test_weekly_legacy_3.0.0_comprehensive_v3_chrysalis.cfg
+zppy<span class="w"> </span>-c<span class="w"> </span>tests/integration/generated/test_weekly_legacy_3.2.0_comprehensive_v3_chrysalis.cfg
 
 
 sq<span class="w"> </span><span class="p">|</span><span class="w"> </span>wc<span class="w"> </span>-l<span class="w"> </span><span class="c1"># This includes the header row, so subtract 1 to get the number of jobs you have running</span>
@@ -455,12 +469,6 @@ sq<span class="w"> </span><span class="p">|</span><span class="w"> </span>wc<spa
 <span class="nb">cd</span><span class="w"> </span><span class="si">${</span><span class="nv">output_dir</span><span class="si">}</span>/zppy_weekly_bundles_output/<span class="si">${</span><span class="nv">unique_id</span><span class="si">}</span>/v3.LR.historical_0051/post/scripts
 grep<span class="w"> </span>-v<span class="w"> </span><span class="s2">"OK"</span><span class="w"> </span>*status<span class="w"> </span><span class="c1"># Confirm no non-OK statuses appear</span>
 
-<span class="nb">cd</span><span class="w"> </span><span class="si">${</span><span class="nv">output_dir</span><span class="si">}</span>/zppy_weekly_legacy_3.1.0_bundles_output/<span class="si">${</span><span class="nv">unique_id</span><span class="si">}</span>/v3.LR.historical_0051/post/scripts
-grep<span class="w"> </span>-v<span class="w"> </span><span class="s2">"OK"</span><span class="w"> </span>*status<span class="w"> </span><span class="c1"># Confirm no non-OK statuses appear</span>
-
-<span class="nb">cd</span><span class="w"> </span><span class="si">${</span><span class="nv">output_dir</span><span class="si">}</span>/zppy_weekly_legacy_3.0.0_bundles_output/<span class="si">${</span><span class="nv">unique_id</span><span class="si">}</span>/v3.LR.historical_0051/post/scripts
-grep<span class="w"> </span>-v<span class="w"> </span><span class="s2">"OK"</span><span class="w"> </span>*status<span class="w"> </span><span class="c1"># Confirm no non-OK statuses appear</span>
-
 <span class="c1"># Now, run bundles part 2</span>
 <span class="nb">cd</span><span class="w"> </span><span class="si">${</span><span class="nv">repo_parent_dir</span><span class="si">}</span>/zppy
 git<span class="w"> </span>status
@@ -470,8 +478,6 @@ git<span class="w"> </span>status
 
 
 zppy<span class="w"> </span>-c<span class="w"> </span>tests/integration/generated/test_weekly_bundles_chrysalis.cfg
-zppy<span class="w"> </span>-c<span class="w"> </span>tests/integration/generated/test_weekly_legacy_3.1.0_bundles_chrysalis.cfg
-zppy<span class="w"> </span>-c<span class="w"> </span>tests/integration/generated/test_weekly_legacy_3.0.0_bundles_chrysalis.cfg
 sq<span class="w"> </span><span class="p">|</span><span class="w"> </span>wc<span class="w"> </span>-l
 <span class="c1"># WAIT until that returns 1 (i.e., 0 jobs running)</span>
 </pre></div>
@@ -484,30 +490,15 @@ sq<span class="w"> </span><span class="p">|</span><span class="w"> </span>wc<spa
 <span class="nb">cd</span><span class="w"> </span><span class="si">${</span><span class="nv">output_dir</span><span class="si">}</span>/zppy_weekly_comprehensive_v2_output/<span class="si">${</span><span class="nv">unique_id</span><span class="si">}</span>/v2.LR.historical_0201/post/scripts
 grep<span class="w"> </span>-v<span class="w"> </span><span class="s2">"OK"</span><span class="w"> </span>*status<span class="w"> </span><span class="c1"># Confirm no non-OK statuses appear</span>
 
-<span class="nb">cd</span><span class="w"> </span><span class="si">${</span><span class="nv">output_dir</span><span class="si">}</span>/zppy_weekly_legacy_3.0.0_comprehensive_v2_output/<span class="si">${</span><span class="nv">unique_id</span><span class="si">}</span>/v2.LR.historical_0201/post/scripts
-grep<span class="w"> </span>-v<span class="w"> </span><span class="s2">"OK"</span><span class="w"> </span>*status<span class="w"> </span><span class="c1"># Confirm no non-OK statuses appear</span>
-
-<span class="nb">cd</span><span class="w"> </span><span class="si">${</span><span class="nv">output_dir</span><span class="si">}</span>/zppy_weekly_legacy_3.1.0_comprehensive_v2_output/<span class="si">${</span><span class="nv">unique_id</span><span class="si">}</span>/v2.LR.historical_0201/post/scripts
-grep<span class="w"> </span>-v<span class="w"> </span><span class="s2">"OK"</span><span class="w"> </span>*status<span class="w"> </span><span class="c1"># Confirm no non-OK statuses appear</span>
-
 <span class="c1">### v3 ###</span>
 <span class="nb">cd</span><span class="w"> </span><span class="si">${</span><span class="nv">output_dir</span><span class="si">}</span>/zppy_weekly_comprehensive_v3_output/<span class="si">${</span><span class="nv">unique_id</span><span class="si">}</span>/v3.LR.historical_0051/post/scripts
 grep<span class="w"> </span>-v<span class="w"> </span><span class="s2">"OK"</span><span class="w"> </span>*status<span class="w"> </span><span class="c1"># Confirm no non-OK statuses appear</span>
 
-<span class="nb">cd</span><span class="w"> </span><span class="si">${</span><span class="nv">output_dir</span><span class="si">}</span>/zppy_weekly_legacy_3.0.0_comprehensive_v3_output/<span class="si">${</span><span class="nv">unique_id</span><span class="si">}</span>/v3.LR.historical_0051/post/scripts
-grep<span class="w"> </span>-v<span class="w"> </span><span class="s2">"OK"</span><span class="w"> </span>*status<span class="w"> </span><span class="c1"># Confirm no non-OK statuses appear</span>
-
-<span class="nb">cd</span><span class="w"> </span><span class="si">${</span><span class="nv">output_dir</span><span class="si">}</span>/zppy_weekly_legacy_3.1.0_comprehensive_v3_output/<span class="si">${</span><span class="nv">unique_id</span><span class="si">}</span>/v3.LR.historical_0051/post/scripts
+<span class="nb">cd</span><span class="w"> </span><span class="si">${</span><span class="nv">output_dir</span><span class="si">}</span>/zppy_weekly_legacy_3.2.0_comprehensive_v3_output/<span class="si">${</span><span class="nv">unique_id</span><span class="si">}</span>/v3.LR.historical_0051/post/scripts
 grep<span class="w"> </span>-v<span class="w"> </span><span class="s2">"OK"</span><span class="w"> </span>*status<span class="w"> </span><span class="c1"># Confirm no non-OK statuses appear</span>
 
 <span class="c1">### bundles ###</span>
 <span class="nb">cd</span><span class="w"> </span><span class="si">${</span><span class="nv">output_dir</span><span class="si">}</span>/zppy_weekly_bundles_output/<span class="si">${</span><span class="nv">unique_id</span><span class="si">}</span>/v3.LR.historical_0051/post/scripts
-grep<span class="w"> </span>-v<span class="w"> </span><span class="s2">"OK"</span><span class="w"> </span>*status<span class="w"> </span><span class="c1"># Confirm no non-OK statuses appear</span>
-
-<span class="nb">cd</span><span class="w"> </span><span class="si">${</span><span class="nv">output_dir</span><span class="si">}</span>/zppy_weekly_legacy_3.0.0_bundles_output/<span class="si">${</span><span class="nv">unique_id</span><span class="si">}</span>/v3.LR.historical_0051/post/scripts
-grep<span class="w"> </span>-v<span class="w"> </span><span class="s2">"OK"</span><span class="w"> </span>*status<span class="w"> </span><span class="c1"># Confirm no non-OK statuses appear</span>
-
-<span class="nb">cd</span><span class="w"> </span><span class="si">${</span><span class="nv">output_dir</span><span class="si">}</span>/zppy_weekly_legacy_3.1.0_bundles_output/<span class="si">${</span><span class="nv">unique_id</span><span class="si">}</span>/v3.LR.historical_0051/post/scripts
 grep<span class="w"> </span>-v<span class="w"> </span><span class="s2">"OK"</span><span class="w"> </span>*status<span class="w"> </span><span class="c1"># Confirm no non-OK statuses appear</span>
 </pre></div>
 </div>

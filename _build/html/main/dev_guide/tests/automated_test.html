@@ -59,14 +59,20 @@
 <li class="toctree-l2 current"><a class="reference internal" href="index.html">Tests</a><ul class="current">
 <li class="toctree-l3"><a class="reference internal" href="manual_test.html">Manually testing zppy</a></li>
 <li class="toctree-l3 current"><a class="current reference internal" href="#">Automated testing of zppy</a><ul>
-<li class="toctree-l4"><a class="reference internal" href="#step-1-determine-what-the-current-expected-results-are">Step 1: Determine what the current expected results are</a></li>
-<li class="toctree-l4"><a class="reference internal" href="#step-2-review-changes-since-expected-results-were-updated">Step 2: Review changes since expected results were updated</a></li>
-<li class="toctree-l4"><a class="reference internal" href="#the-automated-test-script">The automated test script</a></li>
-<li class="toctree-l4"><a class="reference internal" href="#step-8-run-python-tests">Step 8: Run Python tests</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#what-it-does">What it does</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#before-you-start">Before you start</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#running-the-test">Running the test</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#reading-the-report">Reading the report</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#running-it-on-a-schedule">Running it on a schedule</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#seeding-the-first-baseline">Seeding the first baseline</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#promoting-a-baseline">Promoting a baseline</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#generating-cfgs-by-hand">Generating cfgs by hand</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#running-the-steps-by-hand">Running the steps by hand</a></li>
 </ul>
 </li>
 <li class="toctree-l3"><a class="reference internal" href="image_checking.html">Reviewing image checks</a></li>
-<li class="toctree-l3"><a class="reference internal" href="update_expected_results.html">Updating expected results for the tests</a></li>
+<li class="toctree-l3"><a class="reference internal" href="update_expected_results.html">Updating expected results</a></li>
+<li class="toctree-l3"><a class="reference internal" href="cfg_suite_internals.html">Inside the cfg suite test</a></li>
 </ul>
 </li>
 <li class="toctree-l2"><a class="reference internal" href="../releases/index.html">How to Prepare a Release</a></li>
@@ -105,289 +111,701 @@
              
   <section id="automated-testing-of-zppy">
 <span id="automated-testing-zppy"></span><h1>Automated testing of zppy<a class="headerlink" href="#automated-testing-of-zppy" title="Link to this heading"></a></h1>
-<p>Follow the steps below to test <code class="docutils literal notranslate"><span class="pre">zppy</span></code>. As you do so, please produce a Markdown report summarizing your results.</p>
-<section id="step-1-determine-what-the-current-expected-results-are">
-<h2>Step 1: Determine what the current expected results are<a class="headerlink" href="#step-1-determine-what-the-current-expected-results-are" title="Link to this heading"></a></h2>
-<section id="machine-specific-setup">
-<h3>Machine-specific setup<a class="headerlink" href="#machine-specific-setup" title="Link to this heading"></a></h3>
-<p>Chrysalis:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nv">expected_results_dir</span><span class="o">=</span>/lcrc/group/e3sm/public_html/zppy_test_resources
-<span class="nv">expected_results_records_dir</span><span class="o">=</span>/lcrc/group/e3sm/public_html/zppy_test_resources_previous
+<p>The cfg suite builds development environments for <code class="docutils literal notranslate"><span class="pre">zppy</span></code> and the four
+packages whose tasks it launches, submits selected test configurations,
+validates the results, and writes a report.</p>
+<p>The automation accepts either command-line options or an INI configuration:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.automation<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--config<span class="w"> </span>tests/cfg_suite/cfg-suite.example.cfg
 </pre></div>
 </div>
-<p>Compy:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nv">expected_results_dir</span><span class="o">=</span>/compyfs/www/zppy_test_resources
-<span class="nv">expected_results_records_dir</span><span class="o">=</span>/compyfs/fors729/zppy_test_resources_previous
+<p>The rest of this page covers what that command does, how to configure it, how to
+read its report, and how to run it on a schedule.</p>
+<section id="what-it-does">
+<h2>What it does<a class="headerlink" href="#what-it-does" title="Link to this heading"></a></h2>
+<p>The run moves through six stages. Each writes <code class="docutils literal notranslate"><span class="pre">status.json</span></code> under the run
+directory, so an interrupted run can be resumed and a crashed one still produces
+a report.</p>
+<p>Everything that exercises zppy – cfg generation, <code class="docutils literal notranslate"><span class="pre">zppy</span> <span class="pre">-c</span></code>, and every test –
+runs inside its selected dev or E3SM-Unified environment, never in whatever
+environment launched the run. In dev mode, the zppy worktree is installed into
+its environment. In Unified mode, the worktree supplies the tested source and
+Unified supplies the dependencies without being modified. The environment you
+start the run from only needs Python and <code class="docutils literal notranslate"><span class="pre">mache</span></code>.</p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">prepare</span></code></dt><dd><p>Resolves each repository’s branch to an immutable commit (the remote’s, or,
+for a branch the remote does not have, the local one; a fetch that fails for
+any other reason, such as the network, is an error rather than a fallback to
+a possibly stale local copy), checks that commit
+out into a detached worktree, builds or selects its environment, applies any
+requested dependency pins, and runs the unit tests that gate the run
+(every zppy <code class="docutils literal notranslate"><span class="pre">tests/test_*.py</span></code> except the framework’s own,
+<code class="docutils literal notranslate"><span class="pre">zppy-interfaces</span></code> for its tasks, and the tests covering the image checker
+itself), recording each repository’s tests and result for the report.
+Records which baseline the run compares against, and writes one
+<code class="docutils literal notranslate"><span class="pre">env_description.txt</span></code> per task and a <code class="docutils literal notranslate"><span class="pre">manifest.json</span></code> for the run.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">generate</span></code></dt><dd><p>Generates the machine-specific cfgs from their templates.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">submit</span></code></dt><dd><p>Submits every selected cfg with <code class="docutils literal notranslate"><span class="pre">zppy</span> <span class="pre">-c</span></code> and waits for the queue to drain.
+A job of this run that SLURM reports as <code class="docutils literal notranslate"><span class="pre">DependencyNeverSatisfied</span></code> –
+typically downstream of a failed job, such as <code class="docutils literal notranslate"><span class="pre">pcmdi_diags</span></code> after an
+<code class="docutils literal notranslate"><span class="pre">e3sm_to_cmip</span></code> failure – is cancelled by job ID as soon as it is seen.
+Other jobs, including other users’ and earlier runs’, are left alone. The
+run does <strong>not</strong> stop there: it records the cancellation and carries on, so
+<code class="docutils literal notranslate"><span class="pre">validate</span></code> still reports on whatever finished, and the run then fails.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">bundles</span></code></dt><dd><p>Resubmits the bundles cfgs, which need a second pass, and waits again.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">validate</span></code></dt><dd><p>Sweeps every job’s status files for entries that are not <code class="docutils literal notranslate"><span class="pre">OK</span></code>, runs the
+integration tests, and submits the image checker as its own batch job. A
+selected task that left no status file at all also fails the sweep, since
+zppy skips a task whose dependency left none and there is then nothing
+non-<code class="docutils literal notranslate"><span class="pre">OK</span></code> to find; the report names those tasks. Every check runs before the
+stage fails, so the report covers what did finish. If the queue cannot be
+read (<code class="docutils literal notranslate"><span class="pre">squeue</span></code> failing) the run stops after a few tries instead of treating
+that as an empty queue.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">report</span></code></dt><dd><p>Writes <code class="docutils literal notranslate"><span class="pre">cfg-suite-report.json</span></code> and <code class="docutils literal notranslate"><span class="pre">cfg-suite-report.md</span></code>.
+These include the repository commits or E3SM-Unified package-version
+changes since each selected cfg/task baseline. The <code class="docutils literal notranslate"><span class="pre">index.html</span></code> summary
+carries the same change list and the image-attention counts.</p>
+</dd>
+</dl>
+<p>The Markdown image summary and the <code class="docutils literal notranslate"><span class="pre">index.html</span></code> tables use the same
+attention columns: <code class="docutils literal notranslate"><span class="pre">Missing</span></code>, <code class="docutils literal notranslate"><span class="pre">Needs</span> <span class="pre">review</span> <span class="pre">(excluding</span> <span class="pre">missing)</span></code>, and
+<code class="docutils literal notranslate"><span class="pre">Total</span> <span class="pre">needing</span> <span class="pre">attention</span></code>. The last count includes missing images.</p>
+<p>A further <code class="docutils literal notranslate"><span class="pre">New</span></code> column counts images this run produced that the baseline does
+not have – a new diagnostic, or an output that moved to a different filename
+(which is also <code class="docutils literal notranslate"><span class="pre">Missing</span></code> under its old name). Nothing can be compared with a
+new image, so it is <strong>informational</strong>: it is not part of <code class="docutils literal notranslate"><span class="pre">Total</span> <span class="pre">needing</span>
+<span class="pre">attention</span></code> and does not fail the image check. It is resolved by promoting a
+baseline that includes it. Each task’s check directory lists them in
+<code class="docutils literal notranslate"><span class="pre">new_images.txt</span></code>, and its <code class="docutils literal notranslate"><span class="pre">index.html</span></code> page links to them under <em>Present in
+this run, absent from the baseline</em>.</p>
+<section id="where-a-run-lives">
+<h3>Where a run lives<a class="headerlink" href="#where-a-run-lives" title="Link to this heading"></a></h3>
+<p>Runs are not written to a personal directory. Each one gets an immutable
+directory under a shared, group-writable root that the web portal serves:</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>/lcrc/group/e3sm/public_html/zppy_complete_run/
+  runs/&lt;tag&gt;/
+    manifest.json  status.json
+    cfg-suite-report.{json,md}
+    env_descriptions/          one per task
+    www/                       zppy plots -- also the image baseline
+    image_lists/               image_list_&lt;cfg&gt;.txt
+    settings/                  small bash and settings baselines
+    image_check/               diffs and their viewers
+  baselines/
+    latest-main -&gt; ../runs/&lt;tag&gt;
+    main.overrides.json       optional cfg/task -&gt; run-tag mappings
 </pre></div>
 </div>
-<p>Note that Compy doesn’t give write access to <code class="docutils literal notranslate"><span class="pre">/compyfs/www/</span></code>, so we can’t add a new directory there. That’s why <code class="docutils literal notranslate"><span class="pre">zppy_test_resources_previous</span></code> is in a separate path.</p>
-<p>Perlmutter:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nv">expected_results_dir</span><span class="o">=</span>/global/cfs/cdirs/e3sm/www/zppy_test_resources
-<span class="nv">expected_results_records_dir</span><span class="o">=</span>/global/cfs/cdirs/e3sm/www/zppy_test_resources_previous
+<p>Any maintainer can read, compare against, or promote any run. Nothing encodes
+whose account produced it.</p>
+<p>New tags use local time in <code class="docutils literal notranslate"><span class="pre">YYYYMMDD_HHMMSS</span></code> format. <code class="docutils literal notranslate"><span class="pre">--label</span> <span class="pre">NAME</span></code> (or
+<code class="docutils literal notranslate"><span class="pre">label</span></code> in the INI file) appends <code class="docutils literal notranslate"><span class="pre">_NAME</span></code>. An existing tag cannot be reused
+for a new run; pass <code class="docutils literal notranslate"><span class="pre">--tag</span></code> only to resume a run that already has
+<code class="docutils literal notranslate"><span class="pre">status.json</span></code>. The manifest records the submitting username and the stable
+creation time. Pruning orders runs by that manifest time, so older tags remain
+compatible with timestamped tags.</p>
+<p>Intermediate data stays out of this tree. zppy’s post-processing output
+(climatologies, time series, job scripts and logs) and the worktrees are large,
+and are worthless once a run is validated, so they go to your scratch space:</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>/lcrc/group/e3sm/$USER/scratch/chrys/zppy_complete_run/&lt;tag&gt;/
+  output/                      zppy post/scripts output
+  worktrees/&lt;repo&gt;/            detached checkouts
 </pre></div>
 </div>
+<p>The directory is created if it does not exist. If it cannot be created, the run
+stops and asks you to pass <code class="docutils literal notranslate"><span class="pre">--scratch-root</span></code> (or <code class="docutils literal notranslate"><span class="pre">scratch_root</span></code> in the INI
+file) pointing at a directory you can write to.</p>
+<p>Validation copies out everything a baseline needs from it (the bash and
+settings baselines, the bundle scripts), so scratch purges never damage a
+baseline. On Perlmutter this is <code class="docutils literal notranslate"><span class="pre">/pscratch/sd/&lt;u&gt;/$USER/zppy_complete_run</span></code>.
+Pass <code class="docutils literal notranslate"><span class="pre">--scratch-root</span></code> to put it somewhere else. Conda environments live
+wherever conda keeps them.</p>
+<p>On Perlmutter the root is <code class="docutils literal notranslate"><span class="pre">/global/cfs/cdirs/e3sm/www/zppy_complete_run</span></code>.
+Compy grants no write access to <code class="docutils literal notranslate"><span class="pre">/compyfs/www</span></code>, so it has no default: pass
+<code class="docutils literal notranslate"><span class="pre">--shared-root</span></code> with a directory a maintainer has provisioned.</p>
+<p>Nothing in the code sets permissions, so the shared root has to be set up so that
+every maintainer can write to it, and prune what others made. On Chrysalis that
+comes from default group ACLs on the directory. On Perlmutter, create
+<code class="docutils literal notranslate"><span class="pre">zppy_complete_run</span></code> with group <code class="docutils literal notranslate"><span class="pre">e3sm</span></code>, group-writable and setgid
+(<code class="docutils literal notranslate"><span class="pre">chmod</span> <span class="pre">2775</span></code>), so runs inherit the group, and world-readable (<code class="docutils literal notranslate"><span class="pre">o+rx</span></code> on
+every directory, <code class="docutils literal notranslate"><span class="pre">o+r</span></code> on files) because the web portal serves reports and
+image diffs from it. A umask of <code class="docutils literal notranslate"><span class="pre">007</span></code> makes everything the suite creates
+unreadable to the portal; use <code class="docutils literal notranslate"><span class="pre">umask</span> <span class="pre">002</span></code> in the shell that runs it. A seeded
+baseline, and the frozen results it links to, need the same group access.</p>
 </section>
-<section id="process">
-<h3>Process<a class="headerlink" href="#process" title="Link to this heading"></a></h3>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>ls<span class="w"> </span>-lt<span class="w"> </span><span class="si">${</span><span class="nv">expected_results_dir</span><span class="si">}</span>
+<section id="your-checkouts-are-never-modified">
+<h3>Your checkouts are never modified<a class="headerlink" href="#your-checkouts-are-never-modified" title="Link to this heading"></a></h3>
+<p>Every repository is used through a <strong>detached worktree of one resolved commit</strong>,
+created under <code class="docutils literal notranslate"><span class="pre">&lt;scratch&gt;/zppy_complete_run/&lt;tag&gt;/worktrees/</span></code> and removed
+when the run passes. Nothing is
+committed, no branch is switched, and no clone is left on a different revision
+than you left it on. You do not need a separate set of clones for testing, and
+you do not need to copy anything out of the repository before starting.</p>
+<p>Resolving a commit up front also means a branch that moves mid-run – someone
+merging to <code class="docutils literal notranslate"><span class="pre">main</span></code> while your jobs are queued – cannot change what is under
+test.</p>
+<p>Because the run works from a throwaway worktree, anything <code class="docutils literal notranslate"><span class="pre">zppy</span></code> writes inside
+its own repository (<code class="docutils literal notranslate"><span class="pre">test_images_summary.md</span></code>, <code class="docutils literal notranslate"><span class="pre">images_logs/</span></code>, the generated
+cfgs) is copied into <code class="docutils literal notranslate"><span class="pre">runs/&lt;tag&gt;/artifacts/</span></code> before cleanup. Worktrees are
+<strong>kept</strong> when a run does not pass, so there is always something to inspect, and
+when it was stopped early with <code class="docutils literal notranslate"><span class="pre">--stop-after</span></code>, so it can be resumed. A run
+resumed at a later stage that then passes removes them too, found from
+<code class="docutils literal notranslate"><span class="pre">status.json</span></code>. The scratch output is never removed automatically: its job logs
+are what a later failure is debugged from, and that space is not purged, so the
+run logs where it is and leaves removing it to you.</p>
+</section>
+</section>
+<section id="before-you-start">
+<h2>Before you start<a class="headerlink" href="#before-you-start" title="Link to this heading"></a></h2>
+<section id="step-1-determine-what-the-current-baseline-is">
+<h3>Step 1: Determine what the current baseline is<a class="headerlink" href="#step-1-determine-what-the-current-baseline-is" title="Link to this heading"></a></h3>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.promote<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span>show
 </pre></div>
 </div>
-<p>In your Markdown report, note the date the expected results were last updated.</p>
-</section>
+<p>That prints the channel’s default run, any cfg/task overrides, and each run’s
+repository SHAs, commit dates, and ages. Because baselines point to immutable
+runs rather than copies, the recorded production and commit dates remain exact.</p>
+<p>For a per-task view, read the <code class="docutils literal notranslate"><span class="pre">Generated:</span></code> line of the baseline’s environment
+descriptions:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nv">baseline</span><span class="o">=</span><span class="k">$(</span>python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.promote<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span>show<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span><span class="p">|</span><span class="w"> </span>python<span class="w"> </span>-c<span class="w"> </span><span class="s1">'import json,sys; print(json.load(sys.stdin)["run"])'</span><span class="k">)</span>
+head<span class="w"> </span>-2<span class="w"> </span><span class="si">${</span><span class="nv">baseline</span><span class="si">}</span>/env_descriptions/e3sm_diags.txt
+</pre></div>
+</div>
 </section>
 <section id="step-2-review-changes-since-expected-results-were-updated">
-<h2>Step 2: Review changes since expected results were updated<a class="headerlink" href="#step-2-review-changes-since-expected-results-were-updated" title="Link to this heading"></a></h2>
-<p>Now that we know the date the expected results are from, we can review what changes we’ll be testing.</p>
-<p>Review each of the following commit logs and note commits made since the date the expected results were updated:</p>
+<h3>Step 2: Review changes since expected results were updated<a class="headerlink" href="#step-2-review-changes-since-expected-results-were-updated" title="Link to this heading"></a></h3>
+<p>Review each commit log and note commits made since that date:</p>
 <ul class="simple">
 <li><p>For the <code class="docutils literal notranslate"><span class="pre">e3sm_to_cmip</span></code> task: <a class="reference external" href="https://github.com/E3SM-Project/e3sm_to_cmip/commits/master">e3sm_to_cmip</a></p></li>
 <li><p>For the <code class="docutils literal notranslate"><span class="pre">e3sm_diags</span></code> task: <a class="reference external" href="https://github.com/E3SM-Project/e3sm_diags/commits/main">e3sm_diags</a></p></li>
-<li><p>For the <code class="docutils literal notranslate"><span class="pre">mpas_analysis</span></code> task: <a class="reference external" href="https://github.com/MPAS-Dev/MPAS-Analysis/commits/develop/">MPAS-Analysis</a></p></li>
+<li><p>For the <code class="docutils literal notranslate"><span class="pre">mpas_analysis</span></code> task: <a class="reference external" href="https://github.com/MPAS-Dev/MPAS-Analysis/commits/main/">MPAS-Analysis</a></p></li>
 <li><p>For the <code class="docutils literal notranslate"><span class="pre">global_time_series</span></code> and <code class="docutils literal notranslate"><span class="pre">pcmdi_diags</span></code> tasks: <a class="reference external" href="https://github.com/E3SM-Project/zppy-interfaces/commits/main">zppy-interfaces</a></p></li>
 <li><p>For <code class="docutils literal notranslate"><span class="pre">zppy</span></code> itself: <a class="reference external" href="https://github.com/E3SM-Project/zppy/commits/main">zppy</a></p></li>
 </ul>
-<p>For the remaining tasks (<code class="docutils literal notranslate"><span class="pre">climo</span></code>, <code class="docutils literal notranslate"><span class="pre">ts</span></code>, <code class="docutils literal notranslate"><span class="pre">tc_analysis</span></code>, <code class="docutils literal notranslate"><span class="pre">ilamb</span></code>, <code class="docutils literal notranslate"><span class="pre">livvkit</span></code>), we typically just use the associated package’s latest release rather than making dev environments. As such, their latest development will have no impact on our tests unless we have started using one of their newer releases.</p>
-<p>In your Markdown report, make a table like:</p>
-<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="o">|</span> <span class="n">Package</span> <span class="o">|</span> <span class="n">Changes</span> <span class="n">since</span> <span class="n">expected</span> <span class="n">results</span> <span class="n">were</span> <span class="n">updated</span> <span class="o">|</span>
-<span class="o">|</span> <span class="o">---</span> <span class="o">|</span> <span class="o">---</span> <span class="o">|</span>
-<span class="o">|</span> <span class="p">[</span><span class="n">package</span> <span class="n">name</span><span class="p">](</span><span class="n">link</span> <span class="n">to</span> <span class="n">package</span><span class="s1">'s commit log) | Links to all PRs merged since the expected results were updated |</span>
-<span class="o">...</span>
+<p>For the remaining tasks (<code class="docutils literal notranslate"><span class="pre">climo</span></code>, <code class="docutils literal notranslate"><span class="pre">ts</span></code>, <code class="docutils literal notranslate"><span class="pre">tc_analysis</span></code>, <code class="docutils literal notranslate"><span class="pre">ilamb</span></code>,
+<code class="docutils literal notranslate"><span class="pre">livvkit</span></code>), we typically use the associated package’s latest release rather
+than making dev environments, so their latest development has no impact unless
+we have started using a newer release.</p>
+<p>This step is human judgement; the report records what was tested, but deciding
+which changes matter is yours.</p>
+</section>
+</section>
+<section id="running-the-test">
+<h2>Running the test<a class="headerlink" href="#running-the-test" title="Link to this heading"></a></h2>
+<p>The run expects the five repositories cloned under one directory
+(<code class="docutils literal notranslate"><span class="pre">--repo-root</span></code>, <code class="docutils literal notranslate"><span class="pre">~/ez</span></code> by default):</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>~/ez/zppy
+~/ez/e3sm_diags
+~/ez/e3sm_to_cmip
+~/ez/MPAS-Analysis
+~/ez/zppy-interfaces
 </pre></div>
 </div>
+<p>Copy and edit the INI template, then run from the <code class="docutils literal notranslate"><span class="pre">zppy</span></code> repository:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>cp<span class="w"> </span>tests/cfg_suite/cfg-suite.example.cfg<span class="w"> </span>~/.zppy-cfg-suite.cfg
+<span class="nv">$EDITOR</span><span class="w"> </span>~/.zppy-cfg-suite.cfg
+screen<span class="w">  </span><span class="c1"># So the run survives a dropped connection.</span>
+
+python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.automation<span class="w"> </span>--config<span class="w"> </span>~/.zppy-cfg-suite.cfg<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span><span class="m">2</span>&gt;<span class="p">&amp;</span><span class="m">1</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>tee<span class="w"> </span>cfg_suite.log
+<span class="c1"># Ctrl-A D to detach from screen.</span>
+</pre></div>
+</div>
+<p>MPAS-Analysis needs an unlimited stack size, and <code class="docutils literal notranslate"><span class="pre">screen</span></code> can start with a
+lower one. The run raises its own soft limit to unlimited at startup, which its
+commands and the SLURM jobs it submits inherit. If the hard limit does not
+allow that, a run that submits jobs stops with a message asking you to run
+<code class="docutils literal notranslate"><span class="pre">ulimit</span> <span class="pre">-s</span> <span class="pre">unlimited</span></code> first (or ask a system administrator to raise the hard
+limit); one that starts at <code class="docutils literal notranslate"><span class="pre">validate</span></code> or later only warns.</p>
+<section id="which-cfgs-run">
+<h3>Which cfgs run<a class="headerlink" href="#which-cfgs-run" title="Link to this heading"></a></h3>
+<p>By default the run submits four weekly cfgs: <code class="docutils literal notranslate"><span class="pre">weekly_bundles</span></code>,
+<code class="docutils literal notranslate"><span class="pre">weekly_comprehensive_v2</span></code>, <code class="docutils literal notranslate"><span class="pre">weekly_comprehensive_v3</span></code>,
+and <code class="docutils literal notranslate"><span class="pre">weekly_legacy_3.2.0_comprehensive_v3</span></code>. They are defined, together with the
+case each runs against and the tasks whose plots are image-checked, in
+<code class="docutils literal notranslate"><span class="pre">tests/integration/weekly_cfgs.py</span></code>.</p>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p><strong>For the team: four legacy cfgs were removed.</strong>
+<code class="docutils literal notranslate"><span class="pre">weekly_legacy_3.0.0_bundles</span></code>, <code class="docutils literal notranslate"><span class="pre">weekly_legacy_3.1.0_bundles</span></code>,
+<code class="docutils literal notranslate"><span class="pre">weekly_legacy_3.0.0_comprehensive_v2</span></code> and
+<code class="docutils literal notranslate"><span class="pre">weekly_legacy_3.1.0_comprehensive_v2</span></code> had been brought up to current
+syntax over time. They ended up identical to <code class="docutils literal notranslate"><span class="pre">weekly_bundles</span></code> and
+<code class="docutils literal notranslate"><span class="pre">weekly_comprehensive_v2</span></code> except for their output paths, so they reran
+the same jobs on the same data and doubled the image checks for those cases
+without testing any older syntax. The legacy
+<code class="docutils literal notranslate"><span class="pre">weekly_legacy_3.2.0_comprehensive_v3</span></code> cfg still differs in syntax and task
+coverage, and is kept.</p>
+<p>If a legacy bundles or v2 cfg is wanted again, restore it from git history
+and make it differ from the current cfg in the syntax it is meant to cover.
+Then add it to <code class="docutils literal notranslate"><span class="pre">WEEKLY_CFGS</span></code>. <code class="docutils literal notranslate"><span class="pre">tests/test_weekly_cfgs.py</span></code> fails until
+the table and the templates agree.</p>
+<p><code class="docutils literal notranslate"><span class="pre">livvkit</span></code> plots from <code class="docutils literal notranslate"><span class="pre">weekly_comprehensive_v3</span></code> and <code class="docutils literal notranslate"><span class="pre">pcmdi_diags</span></code> plots
+from <code class="docutils literal notranslate"><span class="pre">weekly_legacy_3.2.0_comprehensive_v3</span></code> are now image-checked. The
+existing baseline contains <code class="docutils literal notranslate"><span class="pre">livvkit</span></code> outputs, so that check starts with
+the next run. The replacement 3.2.0 cfg has no matching baseline and is
+marked <code class="docutils literal notranslate"><span class="pre">not</span> <span class="pre">compared</span></code> until its first run is promoted.</p>
+</div>
 </section>
-<section id="the-automated-test-script">
-<h2>The automated test script<a class="headerlink" href="#the-automated-test-script" title="Link to this heading"></a></h2>
-<p>The automated test script handles the following steps from the manual testing process:</p>
+<section id="choosing-what-to-hold-fixed">
+<h3>Choosing what to hold fixed<a class="headerlink" href="#choosing-what-to-hold-fixed" title="Link to this heading"></a></h3>
+<p>A comparison cannot attribute a difference to code <em>and</em> to dependencies at the
+same time. Decide which of the two you are holding fixed before you run.</p>
+<p><strong>Test a branch (hold dependencies fixed).</strong> Rebuild the environment the
+baseline was produced with, so any difference is attributable to the code under
+review:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.automation<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--branch<span class="w"> </span><span class="nv">e3sm_diags</span><span class="o">=</span>my-feature-branch<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--env-type<span class="w"> </span><span class="nv">e3sm_diags</span><span class="o">=</span>baseline
+</pre></div>
+</div>
+<p>Each run exports every environment it built to <code class="docutils literal notranslate"><span class="pre">environments/&lt;repo&gt;.yml</span></code>, so
+the baseline’s are reconstructible. A baseline produced before those exports
+existed cannot be reproduced, and the run says so rather than quietly solving a
+fresh environment instead.</p>
+<p><strong>Test dependencies (hold code fixed).</strong> Solve every environment afresh from
+each repository’s <code class="docutils literal notranslate"><span class="pre">dev.yml</span></code>, from the default branches. This is the default,
+and it is what the weekly scheduled run does:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.automation<span class="w"> </span>--machine<span class="w"> </span>chrysalis
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">dev.yml</span></code> carries floating constraints that only a fresh solve exercises, so
+this is the mode that catches a dependency regression.</p>
+<p><strong>Use E3SM-Unified.</strong> For a package you are not testing, skip building a dev
+environment and use the released one:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.automation<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--env-type<span class="w"> </span><span class="nv">mpas_analysis</span><span class="o">=</span>unified<span class="w"> </span>--env-type<span class="w"> </span><span class="nv">e3sm_to_cmip</span><span class="o">=</span>unified
+</pre></div>
+</div>
+<p>This is much faster when you only care about one package. <code class="docutils literal notranslate"><span class="pre">livvkit</span></code> always
+runs from E3SM-Unified, as do <code class="docutils literal notranslate"><span class="pre">climo</span></code>, <code class="docutils literal notranslate"><span class="pre">ts</span></code>, <code class="docutils literal notranslate"><span class="pre">tc_analysis</span></code>, and <code class="docutils literal notranslate"><span class="pre">ilamb</span></code>.
+<code class="docutils literal notranslate"><span class="pre">zppy</span></code> can also use Unified:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.automation<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--env-type<span class="w"> </span><span class="nv">zppy</span><span class="o">=</span>unified<span class="w"> </span>--cfg<span class="w"> </span>weekly_comprehensive_v3<span class="w"> </span>--task<span class="w"> </span>e3sm_diags
+</pre></div>
+</div>
+<p>The zppy worktree is still checked out and supplies the tested source; nothing is
+installed into Unified. The run requires <code class="docutils literal notranslate"><span class="pre">pytest</span></code> and <code class="docutils literal notranslate"><span class="pre">zppy</span></code> to be importable
+there and records the Unified zppy version, executable, package path, and tested
+commit. Override the load script with <code class="docutils literal notranslate"><span class="pre">--unified-load-script</span></code> when a different
+Unified release is needed.</p>
+<p>The three modes mix per repository, so testing an <code class="docutils literal notranslate"><span class="pre">e3sm_diags</span></code> branch against
+baseline dependencies while everything else comes from E3SM-Unified is one
+command:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.automation<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--branch<span class="w"> </span><span class="nv">e3sm_diags</span><span class="o">=</span>my-feature-branch<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--env-type<span class="w"> </span><span class="nv">e3sm_diags</span><span class="o">=</span>baseline<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--env-type<span class="w"> </span><span class="nv">mpas_analysis</span><span class="o">=</span>unified<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--env-type<span class="w"> </span><span class="nv">e3sm_to_cmip</span><span class="o">=</span>unified<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--env-type<span class="w"> </span><span class="nv">zppy_interfaces</span><span class="o">=</span>unified<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--cfg<span class="w"> </span>weekly_comprehensive_v3<span class="w"> </span>--task<span class="w"> </span>e3sm_diags
+</pre></div>
+</div>
+<p>The report records which mode each repository used, under <code class="docutils literal notranslate"><span class="pre">environment_type</span></code>
+and <code class="docutils literal notranslate"><span class="pre">environment_source</span></code>, so a reader can tell what was held fixed.</p>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>Reproducing a baseline’s environment is not the same as pinning
+dependencies. zppy deliberately does not test against frozen environments
+(see the <a class="reference external" href="https://github.com/E3SM-Project/zppy/discussions/856">testing strategy discussion</a>); the exports exist
+so that a <em>branch</em> can be evaluated against a known-good environment, not so
+that the weekly run stops seeing dependency changes.</p>
+</div>
+<p>For a temporary dependency-isolation test, add repeatable <code class="docutils literal notranslate"><span class="pre">--pin</span></code> options or
+the comma-separated <code class="docutils literal notranslate"><span class="pre">pin_dependencies</span></code> config key. A spec without a repository
+prefix applies to every mutable environment; <code class="docutils literal notranslate"><span class="pre">e3sm_diags:xarray==2025.1.0</span></code>
+limits it to one repository. Unified environments are not modified, so matching
+pins are warned about and ignored. The applied pins appear in status, the
+manifest, the report, and a final <code class="docutils literal notranslate"><span class="pre">Pinned:</span></code> line in each relevant environment
+description. This is for isolating a known dependency issue, not frozen-
+environment testing.</p>
+<p>The <code class="docutils literal notranslate"><span class="pre">--config</span></code> INI has a single <code class="docutils literal notranslate"><span class="pre">[cfg_suite]</span></code> section. Its keys are the
+long option names with underscores (for example, <code class="docutils literal notranslate"><span class="pre">env_type</span></code> and
+<code class="docutils literal notranslate"><span class="pre">pin_dependencies</span></code>); list values are comma-separated and repo-keyed values use
+<code class="docutils literal notranslate"><span class="pre">repo=value</span></code>. Explicit CLI options override the INI, which overrides defaults. A key left
+empty in the INI means “use the default”, as the example config’s many empty
+keys intend.
+Unknown keys are rejected. The resolved configuration is logged at startup and
+stored in <code class="docutils literal notranslate"><span class="pre">status.json</span></code>.</p>
+</section>
+<section id="common-options">
+<h3>Common options<a class="headerlink" href="#common-options" title="Link to this heading"></a></h3>
+<p>Run a subset of cfgs or tasks:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.automation<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--cfg<span class="w"> </span>weekly_comprehensive_v3<span class="w"> </span>--cfg<span class="w"> </span>weekly_bundles<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--task<span class="w"> </span>e3sm_diags<span class="w"> </span>--task<span class="w"> </span>global_time_series
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">--task</span></code> accepts each zppy task independently: <code class="docutils literal notranslate"><span class="pre">climo</span></code>, <code class="docutils literal notranslate"><span class="pre">ts</span></code>,
+<code class="docutils literal notranslate"><span class="pre">e3sm_to_cmip</span></code>, <code class="docutils literal notranslate"><span class="pre">tc_analysis</span></code>, <code class="docutils literal notranslate"><span class="pre">e3sm_diags</span></code>, <code class="docutils literal notranslate"><span class="pre">mpas_analysis</span></code>,
+<code class="docutils literal notranslate"><span class="pre">global_time_series</span></code>, <code class="docutils literal notranslate"><span class="pre">ilamb</span></code>, <code class="docutils literal notranslate"><span class="pre">livvkit</span></code>, and <code class="docutils literal notranslate"><span class="pre">pcmdi_diags</span></code>. Required
+input tasks are enabled automatically and logged (for example, selecting
+<code class="docutils literal notranslate"><span class="pre">pcmdi_diags</span></code> also enables <code class="docutils literal notranslate"><span class="pre">ts</span></code> and <code class="docutils literal notranslate"><span class="pre">e3sm_to_cmip</span></code>). Only repositories
+and status files for the selected tasks and their dependencies are included, and
+the zppy unit tests always all run (<code class="docutils literal notranslate"><span class="pre">tests/test_*.py</span></code> except the framework’s
+own); the broad integration suite runs when all tasks are
+selected. <code class="docutils literal notranslate"><span class="pre">test_bundles.py</span></code> checks <code class="docutils literal notranslate"><span class="pre">weekly_bundles</span></code> output, so it runs only
+when a bundles cfg is selected; otherwise the report lists it as skipped. The <code class="docutils literal notranslate"><span class="pre">By</span> <span class="pre">package</span></code> table includes non-plot tasks
+such as <code class="docutils literal notranslate"><span class="pre">climo</span></code> and <code class="docutils literal notranslate"><span class="pre">e3sm_to_cmip</span></code>; their image columns are <code class="docutils literal notranslate"><span class="pre">n/a</span></code> and
+their result comes from the SLURM status files.</p>
+<p>For example, to exercise only CMIP conversion without running the image checker:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.automation<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--cfg<span class="w"> </span>weekly_comprehensive_v3<span class="w"> </span>--task<span class="w"> </span>e3sm_to_cmip
+</pre></div>
+</div>
+<p>When no plotting task is selected, the report states that image checking is not
+applicable rather than treating the absence of image scores as a failure.</p>
+<p>Reuse environments from an earlier run today:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.automation<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--existing-env<span class="w"> </span><span class="nv">zppy</span><span class="o">=</span>test-zppy-main-20260918_000001
+</pre></div>
+</div>
+<p>Resume an interrupted run. Pass the same <code class="docutils literal notranslate"><span class="pre">--tag</span></code>, so it finds the worktrees
+and environments the first attempt created. The cfgs, tasks, environments,
+baselines and pins recorded in its <code class="docutils literal notranslate"><span class="pre">status.json</span></code> carry over. They are resolved
+in <code class="docutils literal notranslate"><span class="pre">prepare</span></code>, so a resume at a later stage refuses a different <code class="docutils literal notranslate"><span class="pre">--cfg</span></code>,
+<code class="docutils literal notranslate"><span class="pre">--task</span></code>, <code class="docutils literal notranslate"><span class="pre">--baseline</span></code>, <code class="docutils literal notranslate"><span class="pre">--env-type</span></code> or <code class="docutils literal notranslate"><span class="pre">--pin</span></code> (repeating the recorded
+value is fine); start a new run, or resume at <code class="docutils literal notranslate"><span class="pre">prepare</span></code>, to change one. A run
+that dies before its first stage ends still leaves a <code class="docutils literal notranslate"><span class="pre">status.json</span></code>, so it can
+be resumed, and an error from an earlier attempt does not survive a resume that
+passes:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.automation<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--tag<span class="w"> </span>20260918_000001<span class="w"> </span>--start-stage<span class="w"> </span>validate
+</pre></div>
+</div>
+<p>Stop early, to check the setup before committing to a full run:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.automation<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--stop-after<span class="w"> </span>prepare
+</pre></div>
+</div>
+<p>Build the environments concurrently, which shortens <code class="docutils literal notranslate"><span class="pre">prepare</span></code> considerably.
+It is off by default because parallel solves load a shared login node:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.automation<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span>--parallel-envs<span class="w"> </span><span class="m">5</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">--help</span></code> lists every option, including the polling intervals and timeouts.</p>
+</section>
+</section>
+<section id="reading-the-report">
+<h2>Reading the report<a class="headerlink" href="#reading-the-report" title="Link to this heading"></a></h2>
+<p>Both reports land in the run directory under the shared root:</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>&lt;shared root&gt;/runs/&lt;tag&gt;/
+    cfg-suite-report.json   Machine-readable.
+    cfg-suite-report.md     For the weekly testing log.
+    manifest.json              Commits, environments, and selections.
+    status.json                Stage-by-stage state.
+    env_descriptions/          One per task.
+    artifacts/                 Copied out of the worktree.
+    image_checker_&lt;tag&gt;.o&lt;id&gt;  Image checker output.
+</pre></div>
+</div>
+<p>The overall status is <code class="docutils literal notranslate"><span class="pre">passed</span></code> only if validation passed. Anything else –
+<code class="docutils literal notranslate"><span class="pre">validation_failed</span></code>, <code class="docutils literal notranslate"><span class="pre">jobs_failed</span></code>, <code class="docutils literal notranslate"><span class="pre">tests_failed</span></code>, <code class="docutils literal notranslate"><span class="pre">images_failed</span></code> or
+<code class="docutils literal notranslate"><span class="pre">incomplete</span></code> – is not promotable without <code class="docutils literal notranslate"><span class="pre">--allow-failed</span></code>. A run that
+stopped in <code class="docutils literal notranslate"><span class="pre">validation_failed</span></code> never reads as <code class="docutils literal notranslate"><span class="pre">passed</span></code>, whatever else the
+report found.</p>
+<p>The Markdown report opens with the overall status and the baseline selected for
+each cfg/task, including its production date and repository commits. It then
+covers what was tested (each repository’s commit and environment), the unit
+tests that gated the run, the job status-file sweep, the integration test
+results, and the image checker: its job, links to its <code class="docutils literal notranslate"><span class="pre">.o</span></code>/<code class="docutils literal notranslate"><span class="pre">.e</span></code> output, the
+severity breakdown, the complete <code class="docutils literal notranslate"><span class="pre">test_images_summary.md</span></code> table, and that
+table again with only the checks needing attention, grouped by task. Paste it
+into the <a class="reference external" href="https://github.com/E3SM-Project/zppy/discussions/845">weekly testing log</a>. Its closing
+<code class="docutils literal notranslate"><span class="pre">Next</span> <span class="pre">steps</span></code> gives the <code class="docutils literal notranslate"><span class="pre">promote</span></code> command for this run.</p>
+<p>The grouped table can also be produced from any summary file:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>tests.integration.image_summary_report<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>runs/&lt;tag&gt;/test_images_summary_&lt;tag&gt;.md<span class="w"> </span>e3sm_diags<span class="w"> </span>mpas_analysis
+</pre></div>
+</div>
+<p>The severity table separates images that need review from ones that do not.
+<code class="docutils literal notranslate"><span class="pre">IDENTICAL</span></code> and <code class="docutils literal notranslate"><span class="pre">NEGLIGIBLE</span></code> do not fail the test; <code class="docutils literal notranslate"><span class="pre">MINOR</span></code> through
+<code class="docutils literal notranslate"><span class="pre">MISSING</span></code> do. See <a class="reference internal" href="image_checking.html#image-checking"><span class="std std-ref">Reviewing image checks</span></a> for how to read them.</p>
+<section id="reviewing-image-differences">
+<h3>Reviewing image differences<a class="headerlink" href="#reviewing-image-differences" title="Link to this heading"></a></h3>
+<p>Start from the run’s summary page, <code class="docutils literal notranslate"><span class="pre">runs/&lt;tag&gt;/index.html</span></code>. It has two
+tables. <strong>By package</strong> gives each package whose task ran, including <code class="docutils literal notranslate"><span class="pre">zppy</span></code>
+and <code class="docutils literal notranslate"><span class="pre">e3sm_to_cmip</span></code>, the commit or environment it was tested at, its result,
+and how many checks and images need review. Non-plotting tasks show <code class="docutils literal notranslate"><span class="pre">n/a</span></code> for
+image counts and report their SLURM status.
+<strong>By check</strong> has one row per cfg and task with the full severity breakdown and
+a link to that task’s page. A task that should have been image-checked but
+recorded no comparison is listed as <em>not checked</em>, rather than being left out.</p>
+<p>Each task’s diff directory gets an <code class="docutils literal notranslate"><span class="pre">index.html</span></code> listing every image that needs
+review, with the plot beside its baseline and their difference, ranked worst
+first. It filters by severity, by likely cause, and by name, and reports how
+many images were identical or looked cosmetic without listing them.</p>
+<p>Above the images, each page reports <strong>how this run’s dependencies differed from
+the baseline’s</strong>, because that decides how to read everything below it:</p>
 <ul class="simple">
-<li><p>Step 3: Set up environments for called packages</p></li>
-<li><p>Step 4: Set up zppy environment</p></li>
-<li><p>Step 5: Launch zppy jobs</p></li>
-<li><p>Step 6: Launch zppy jobs – bundles part 2</p></li>
-<li><p>Step 7: Review finished returns</p></li>
-<li><p>Step 8: Run Python tests (excluding the final <code class="docutils literal notranslate"><span class="pre">pytest</span> <span class="pre">tests/integration/test_images.py</span></code> call from a compute node)</p></li>
+<li><p><strong>No dependency changed</strong> – an image difference is attributable to the code
+under test.</p></li>
+<li><p><strong>Dependencies changed</strong> (a fresh solve) – the listed packages moved, and an
+image difference may come from them rather than from zppy. Here the
+dependency list <em>is</em> the finding.</p></li>
+<li><p><strong>A reproduction that did not take</strong> – the run asked for
+<code class="docutils literal notranslate"><span class="pre">--env-type</span> <span class="pre">&lt;repo&gt;=baseline</span></code> but the environment still differs. The panel
+opens by default and is marked, because the image differences prove nothing
+about the code until it is resolved.</p></li>
 </ul>
-<section id="a-set-up-the-test-script">
-<h3>A. Set up the test script<a class="headerlink" href="#a-set-up-the-test-script" title="Link to this heading"></a></h3>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nb">cd</span><span class="w"> </span><span class="si">${</span><span class="nv">repo_parent_dir</span><span class="si">}</span>/zppy
-git<span class="w"> </span>status<span class="w"> </span><span class="c1"># Check for uncommitted changes</span>
-
-<span class="c1"># If there are uncommitted changes,</span>
-<span class="c1"># commit them so we can move cleanly to a new branch:</span>
-git<span class="w"> </span>add<span class="w"> </span>-A
-git<span class="w"> </span>commit<span class="w"> </span>-m<span class="w"> </span><span class="s2">"Checkpoint"</span>
-
-git<span class="w"> </span>fetch<span class="w"> </span>upstream<span class="w"> </span>main<span class="w"> </span><span class="c1"># This assumes you've named your remote for the main repo as "upstream"</span>
-git<span class="w"> </span>checkout<span class="w"> </span>-b<span class="w"> </span>test-zppy-yyyymmdd<span class="w"> </span>upstream/main<span class="w"> </span><span class="c1"># Use today's date</span>
-git<span class="w"> </span>log<span class="w"> </span>--oneline<span class="w"> </span><span class="p">|</span><span class="w"> </span>head<span class="w"> </span>-n<span class="w"> </span><span class="m">1</span>
-<span class="c1"># Check that this matches the corresponding commit log:</span>
-<span class="c1"># https://github.com/E3SM-Project/zppy/commits/main</span>
-
-<span class="c1"># Now, copy the test script and cfg from the zppy repo into the directory</span>
-<span class="c1"># that you'll be running the test script from.</span>
-mkdir<span class="w"> </span>-p<span class="w"> </span><span class="si">${</span><span class="nv">test_script_dir</span><span class="si">}</span>/test_yyyymmdd_runN
-<span class="nb">cd</span><span class="w"> </span><span class="si">${</span><span class="nv">test_script_dir</span><span class="si">}</span>/test_yyyymmdd_runN
-cp<span class="w"> </span><span class="si">${</span><span class="nv">repo_parent_dir</span><span class="si">}</span>/zppy/tests/main_branch_testing/run_integration_test.bash<span class="w"> </span>.
-cp<span class="w"> </span><span class="si">${</span><span class="nv">repo_parent_dir</span><span class="si">}</span>/zppy/tests/main_branch_testing/zppy_test.cfg<span class="w"> </span>.
-
-<span class="c1"># Now, edit the test cfg as needed</span>
-emacs<span class="w"> </span>zppy_test.cfg
+<p><code class="docutils literal notranslate"><span class="pre">climo</span></code>, <code class="docutils literal notranslate"><span class="pre">ts</span></code>, <code class="docutils literal notranslate"><span class="pre">tc_analysis</span></code>, <code class="docutils literal notranslate"><span class="pre">ilamb</span></code> and <code class="docutils literal notranslate"><span class="pre">livvkit</span></code> run in E3SM-Unified
+whichever environments the repositories use, so they are compared against the
+baseline’s Unified, by package version where both runs have a listing for the
+task (as <code class="docutils literal notranslate"><span class="pre">livvkit</span></code> does). Where they do not, the page says <code class="docutils literal notranslate"><span class="pre">e3sm_unified</span></code>
+could not be compared; it never says “No dependency changed” for something that
+was not looked at. A repository is named once, however many cfgs and tasks used
+it, and the mode a repository was made in is read from the run itself, so a run
+resumed without <code class="docutils literal notranslate"><span class="pre">--env-type</span></code> is still judged by what it was.</p>
+<p>Packages that most often move results (<code class="docutils literal notranslate"><span class="pre">numpy</span></code>, <code class="docutils literal notranslate"><span class="pre">matplotlib</span></code>, <code class="docutils literal notranslate"><span class="pre">xarray</span></code>,
+<code class="docutils literal notranslate"><span class="pre">nco</span></code>, <code class="docutils literal notranslate"><span class="pre">esmf</span></code>, the analysis packages themselves) are listed first and
+marked. The comparison ignores the environment’s name and prefix, which differ
+on every run by design and would otherwise bury the real changes.</p>
+<p>The same comparison appears in the report’s <code class="docutils literal notranslate"><span class="pre">##</span> <span class="pre">Environment</span></code> section, ahead of
+the results.</p>
+<p>Because the run directory is served by the portal, that page has a URL. The
+report links to one per task, so reviewing a run means opening a page rather
+than browsing thousands of files over SSH.</p>
+<p>Failures are for human review. <strong>A cfg suite never promotes a baseline on its
+own</strong>; promotion is always a separate, explicit command.</p>
+</section>
+<section id="if-a-run-does-not-pass">
+<h3>If a run does not pass<a class="headerlink" href="#if-a-run-does-not-pass" title="Link to this heading"></a></h3>
+<p>The report names what failed. If jobs were cancelled for an unsatisfiable
+dependency, a <code class="docutils literal notranslate"><span class="pre">SLURM</span> <span class="pre">jobs</span> <span class="pre">cancelled</span></code> section near the top lists them; the
+root cause is in the output of the upstream job that failed, not in the
+cancelled one. To dig further:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># Job output is on scratch; the report prints the exact path.</span>
+<span class="nb">cd</span><span class="w"> </span>/lcrc/group/e3sm/<span class="nv">$USER</span>/scratch/chrys/zppy_complete_run/&lt;tag&gt;/output/zppy_&lt;cfg&gt;_output/run/&lt;<span class="k">case</span>&gt;/post/scripts
+grep<span class="w"> </span>-v<span class="w"> </span><span class="s2">"OK"</span><span class="w"> </span>*status<span class="w">                       </span><span class="c1"># Which jobs failed.</span>
+tail<span class="w"> </span><span class="si">${</span><span class="nv">job_that_failed</span><span class="si">}</span>.o<span class="si">${</span><span class="nv">job_id</span><span class="si">}</span><span class="w">         </span><span class="c1"># Why.</span>
+grep<span class="w"> </span>-i<span class="w"> </span>error<span class="w"> </span><span class="si">${</span><span class="nv">job_that_failed</span><span class="si">}</span>.o<span class="si">${</span><span class="nv">job_id</span><span class="si">}</span>
+</pre></div>
+</div>
+<p>Errors in the integration tests may be expected if the expected results have not
+been updated to reflect a recently merged pull request, or if you ran only a
+subset of the cfgs.</p>
+<p>Worktrees and environments are retained after a failure. Once you have finished
+with them:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>git<span class="w"> </span>worktree<span class="w"> </span>list<span class="w">          </span><span class="c1"># In each repository.</span>
+conda<span class="w"> </span>env<span class="w"> </span>list<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>test-
 </pre></div>
 </div>
 </section>
-<section id="b-set-up-the-test-cfg">
-<h3>B. Set up the test cfg<a class="headerlink" href="#b-set-up-the-test-cfg" title="Link to this heading"></a></h3>
-<p>Let’s examine the parts of the test cfg.</p>
-<p>You’ll likely just need to update the <code class="docutils literal notranslate"><span class="pre">MACHINE</span></code> name if you’re not running on Chrysalis.</p>
-<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="c1"># For these,</span>
-
-<span class="n">MACHINE</span><span class="o">=</span><span class="n">chrysalis</span>       <span class="c1"># chrysalis | compy | perlmutter</span>
-<span class="n">START_PHASE</span><span class="o">=</span><span class="mi">1</span>           <span class="c1"># 1 | 2 | 3</span>
-<span class="n">AUTO_MODE</span><span class="o">=</span><span class="n">true</span>          <span class="c1"># true = skip all interactive checkpoints</span>
-<span class="n">EXPLICIT_TAG</span><span class="o">=</span><span class="s2">""</span>         <span class="c1"># Leave empty to auto-generate; set to resume a prior run</span>
+</section>
+<section id="running-it-on-a-schedule">
+<h2>Running it on a schedule<a class="headerlink" href="#running-it-on-a-schedule" title="Link to this heading"></a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">tests/cfg_suite/</span></code> carries a controller and a crontab template. Keep the
+automation INI and controller environment file outside the repository. The
+controller environment file contains controller-only settings and the path to
+the INI; machine, account, paths, selections, and environment settings belong in
+the INI. The controller holds a lock (<code class="docutils literal notranslate"><span class="pre">LOCK_FILE</span></code>,
+<code class="docutils literal notranslate"><span class="pre">~/.zppy_cfg_suite.lock</span></code> by default) for the length of a run, so a second
+firing exits instead of overlapping.</p>
+<p>The weekly scheduled main-branch run is one use of the cfg suite; operators can
+also select configurations and tasks from the same framework.</p>
+<p>Chrysalis has no <code class="docutils literal notranslate"><span class="pre">scrontab</span></code> – that is NERSC-specific – so this is an
+ordinary login-node crontab.</p>
+<ol class="arabic">
+<li><p>Copy the automation INI and controller environment template outside the
+repository and edit them:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>cp<span class="w"> </span>tests/cfg_suite/cfg-suite.example.cfg<span class="w"> </span>~/.zppy-cfg-suite.cfg
+cp<span class="w"> </span>tests/cfg_suite/cfg-suite.config.env.template<span class="w"> </span>~/.zppy-cfg-suite.env
+<span class="nv">$EDITOR</span><span class="w"> </span>~/.zppy-cfg-suite.cfg
+<span class="nv">$EDITOR</span><span class="w"> </span>~/.zppy-cfg-suite.env
 </pre></div>
 </div>
-<p>Update the <code class="docutils literal notranslate"><span class="pre">RUN_NUMBER</span></code> if you’ve already done a test run today.</p>
-<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">RUN_NUMBER</span><span class="o">=</span><span class="mi">1</span>
+</li>
+<li><p>Fill in the crontab template’s placeholders and install it:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nv">$EDITOR</span><span class="w"> </span>tests/cfg_suite/cfg-suite.crontab.template
+crontab<span class="w"> </span>tests/cfg_suite/cfg-suite.crontab.template
+crontab<span class="w"> </span>-l
 </pre></div>
 </div>
-<p>Update the <code class="docutils literal notranslate"><span class="pre">_BASE_BRANCH</span></code> parameters if you plan to test new features or bug fixes that aren’t yet included on whatever the repo calls its “official” branch.</p>
-<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">DIAGS_BASE_BRANCH</span><span class="o">=</span><span class="s2">"main"</span>
-<span class="n">E3SM_TO_CMIP_BASE_BRANCH</span><span class="o">=</span><span class="s2">"master"</span>
-<span class="n">MPAS_BASE_BRANCH</span><span class="o">=</span><span class="s2">"develop"</span>
-<span class="n">ZI_BASE_BRANCH</span><span class="o">=</span><span class="s2">"main"</span>
-<span class="n">ZPPY_BASE_BRANCH</span><span class="o">=</span><span class="s2">"main"</span>
+</li>
+<li><p>Check on it:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>tail<span class="w"> </span>-f<span class="w"> </span>&lt;LOG_DIR&gt;/cfg-suite-controller.log
 </pre></div>
 </div>
-<p>Update the <code class="docutils literal notranslate"><span class="pre">_ENV_TYPE</span></code> parameters if you want to use E3SM-Unified rather than a dev environment. If you plan to only run a subset of tasks, you can set the ones you aren’t running to use E3SM-Unified, so that the script doesn’t spend time building a dev environment that won’t be used.</p>
-<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="c1"># "dev"     = build a dedicated conda env from the repo's dev.yml</span>
-<span class="c1"># "unified" = use the machine's e3sm-unified env (UNIFIED_ENV_CMD)</span>
-<span class="n">DIAGS_ENV_TYPE</span><span class="o">=</span><span class="s2">"dev"</span>
-<span class="n">E3SM_TO_CMIP_ENV_TYPE</span><span class="o">=</span><span class="s2">"dev"</span>
-<span class="n">MPAS_ENV_TYPE</span><span class="o">=</span><span class="s2">"dev"</span>
-<span class="n">ZI_ENV_TYPE</span><span class="o">=</span><span class="s2">"dev"</span>
+</li>
+</ol>
+<div class="admonition warning">
+<p class="admonition-title">Warning</p>
+<p>Login-node crontabs are <strong>per node</strong>. An entry installed on <code class="docutils literal notranslate"><span class="pre">chrlogin1</span></code>
+does not exist on <code class="docutils literal notranslate"><span class="pre">chrlogin2</span></code>. Install it on one node, record which one,
+and check there when a run does not appear.</p>
+</div>
+<p>Set <code class="docutils literal notranslate"><span class="pre">WEEK_PARITY</span></code> to <code class="docutils literal notranslate"><span class="pre">even</span></code> or <code class="docutils literal notranslate"><span class="pre">odd</span></code> in the controller environment file to
+gate the weekly schedule down to biweekly; standard cron cannot express “every
+second Monday” across month boundaries on its own.</p>
+</section>
+<section id="seeding-the-first-baseline">
+<h2>Seeding the first baseline<a class="headerlink" href="#seeding-the-first-baseline" title="Link to this heading"></a></h2>
+<p>On a machine with no promoted run, or when moving over from the expected results
+the previous test framework kept in <code class="docutils literal notranslate"><span class="pre">zppy_test_resources</span></code>, there is nothing
+for <code class="docutils literal notranslate"><span class="pre">baselines/latest-main</span></code> to point at, so every cfg/task is <code class="docutils literal notranslate"><span class="pre">not</span> <span class="pre">compared</span></code>
+and the image check is skipped. <code class="docutils literal notranslate"><span class="pre">seed_baseline</span></code> builds a run directory from
+those older expected results and points the baseline at it:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.seed_baseline<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--source<span class="w"> </span>/lcrc/group/e3sm/public_html/zppy_test_resources_previous/expected_results_for_unified_1.14.0<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--date<span class="w"> </span><span class="m">2026</span>-11-17
 </pre></div>
 </div>
-<p>Update the <code class="docutils literal notranslate"><span class="pre">_EXISTING_ENV</span></code> parameters if you already have an environment from a previous test run to use.</p>
-<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="c1"># Optional: reuse an existing named conda env instead of creating a new one.</span>
-<span class="c1"># When non-empty AND the corresponding ENV_TYPE is "dev", the script skips</span>
-<span class="c1"># conda env creation and activates this env directly.</span>
-<span class="c1"># Leave empty to let the script auto-name and create the env as usual.</span>
-<span class="n">DIAGS_EXISTING_ENV</span><span class="o">=</span><span class="s2">""</span>
-<span class="n">E3SM_TO_CMIP_EXISTING_ENV</span><span class="o">=</span><span class="s2">""</span>
-<span class="n">MPAS_EXISTING_ENV</span><span class="o">=</span><span class="s2">""</span>
-<span class="n">ZI_EXISTING_ENV</span><span class="o">=</span><span class="s2">""</span>
-<span class="n">ZPPY_EXISTING_ENV</span><span class="o">=</span><span class="s2">""</span>
+<p><code class="docutils literal notranslate"><span class="pre">--date</span></code> is when those expected results were produced; it names the run
+<code class="docutils literal notranslate"><span class="pre">legacy_20261117</span></code> and is recorded as its creation time. <code class="docutils literal notranslate"><span class="pre">--shared-root</span></code>
+defaults to the machine’s, as for a run.</p>
+<p>The previous framework froze each E3SM-Unified release’s results in
+<code class="docutils literal notranslate"><span class="pre">zppy_test_resources_previous/expected_results_for_unified_&lt;version&gt;</span></code>, next to
+the machine’s shared root, so <code class="docutils literal notranslate"><span class="pre">--unified-version</span></code> names them without a path:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># Chrysalis</span>
+python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.seed_baseline<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--unified-version<span class="w"> </span><span class="m">1</span>.14.0<span class="w"> </span>--date<span class="w"> </span><span class="m">2026</span>-11-17
+<span class="c1"># Perlmutter</span>
+python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.seed_baseline<span class="w"> </span>--machine<span class="w"> </span>perlmutter<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--unified-version<span class="w"> </span><span class="m">1</span>.14.0<span class="w"> </span>--date<span class="w"> </span><span class="m">2026</span>-12-09
 </pre></div>
 </div>
-<p>Update these two parameters to configure which jobs run.</p>
-<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="c1"># Comma-separated list of zppy cfg names to generate and submit.</span>
-<span class="c1"># These correspond to generated filenames: test_weekly_&lt;name&gt;_&lt;machine&gt;.cfg</span>
-<span class="c1"># Any name containing "bundle" is treated as a bundle cfg and re-submitted in Phase 2.</span>
-<span class="n">CFGS_TO_RUN</span><span class="o">=</span><span class="s2">"weekly_bundles,weekly_comprehensive_v2,weekly_comprehensive_v3,weekly_legacy_3.1.0_bundles,weekly_legacy_3.1.0_comprehensive_v2,weekly_legacy_3.1.0_comprehensive_v3,weekly_legacy_3.0.0_bundles,weekly_legacy_3.0.0_comprehensive_v2,weekly_legacy_3.0.0_comprehensive_v3"</span>
-
-<span class="c1"># Comma-separated list of tasks to enable in utils.py.</span>
-<span class="n">TASKS_TO_RUN</span><span class="o">=</span><span class="s2">"e3sm_diags,mpas_analysis,global_time_series,ilamb,livvkit,pcmdi_diags"</span>
+<p>Each machine seeds only what its source holds. Perlmutter’s 1.14.0 results
+cover <code class="docutils literal notranslate"><span class="pre">weekly_bundles</span></code> and <code class="docutils literal notranslate"><span class="pre">weekly_comprehensive_v3</span></code>, so there the other
+cfgs are <code class="docutils literal notranslate"><span class="pre">not</span> <span class="pre">compared</span></code>; select just those two with <code class="docutils literal notranslate"><span class="pre">cfg</span> <span class="pre">=</span>
+<span class="pre">weekly_bundles,weekly_comprehensive_v3</span></code> to avoid running cfgs that have nothing
+to be compared against. An <code class="docutils literal notranslate"><span class="pre">image_list_expected_&lt;name&gt;.txt</span></code> with no entries is
+still seeded, with a warning, since it means that cfg’s images cannot be checked
+until a run that produced some is promoted.</p>
+<p>The seeded run is read by everyone who runs the suite, so check that the shared
+root, the run and the source are readable by the group (<code class="docutils literal notranslate"><span class="pre">ls</span> <span class="pre">-l</span></code>), not only by
+whoever created them.</p>
+<p>Point <code class="docutils literal notranslate"><span class="pre">--source</span></code> at a frozen copy, not at a directory that is still being
+overwritten. By default the seeded run <em>links</em> to <code class="docutils literal notranslate"><span class="pre">--source</span></code>, so deleting
+<code class="docutils literal notranslate"><span class="pre">--source</span></code> deletes the baseline; <code class="docutils literal notranslate"><span class="pre">--copy</span></code> makes an independent copy
+instead, at the cost of the disk space. It expects <code class="docutils literal notranslate"><span class="pre">expected_&lt;name&gt;/</span></code>
+directories, <code class="docutils literal notranslate"><span class="pre">image_list_expected_&lt;name&gt;.txt</span></code> files and the settings
+baselines (<code class="docutils literal notranslate"><span class="pre">expected_bash_files</span></code>, <code class="docutils literal notranslate"><span class="pre">expected_bundles</span></code>, …). A cfg with no
+expected results in <code class="docutils literal notranslate"><span class="pre">--source</span></code> is left out, and is then <code class="docutils literal notranslate"><span class="pre">not</span> <span class="pre">compared</span></code>.</p>
+<p>It never touches an existing baseline: if <code class="docutils literal notranslate"><span class="pre">latest-main</span></code> already exists, pass
+<code class="docutils literal notranslate"><span class="pre">--replace-link</span></code> to repoint it. As with a whole-run <code class="docutils literal notranslate"><span class="pre">promote</span></code>, the previous
+run is left in place and the channel’s per-task overrides are cleared, since
+they would otherwise keep pointing selected tasks at the runs being replaced.</p>
+</section>
+<section id="promoting-a-baseline">
+<h2>Promoting a baseline<a class="headerlink" href="#promoting-a-baseline" title="Link to this heading"></a></h2>
+<p>A run <em>is</em> the baseline material – its <code class="docutils literal notranslate"><span class="pre">www</span></code> tree holds the plots, and its
+<code class="docutils literal notranslate"><span class="pre">image_lists</span></code> and <code class="docutils literal notranslate"><span class="pre">settings</span></code> directories describe what it produced. Nothing
+is copied at promotion time; <code class="docutils literal notranslate"><span class="pre">baselines/latest-main</span></code> is pointed at the run:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.promote<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span>run<span class="w"> </span>20260918_000001
 </pre></div>
 </div>
-<p>These parameters are unlikely to change between runs. They just let the test script know where to find files in your particular workspace. It is recommended to clone a new copy of the repos and use that for each <code class="docutils literal notranslate"><span class="pre">_DIR</span></code> parameter listed below. The script will change branches, so using a distinct copy means you won’t get your work overwritten.</p>
-<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">HOME_DIR</span><span class="o">=</span><span class="s2">"$HOME"</span>
-<span class="n">EZ_DIR</span><span class="o">=</span><span class="s2">"$HOME_DIR/ez"</span>
-
-<span class="n">E3SM_DIAGS_DIR</span><span class="o">=</span><span class="s2">"$EZ_DIR/e3sm_diags"</span>
-<span class="n">E3SM_TO_CMIP_DIR</span><span class="o">=</span><span class="s2">"$EZ_DIR/e3sm_to_cmip"</span>
-<span class="n">MPAS_ANALYSIS_DIR</span><span class="o">=</span><span class="s2">"$EZ_DIR/MPAS-Analysis"</span>
-<span class="n">ZPPY_INTERFACES_DIR</span><span class="o">=</span><span class="s2">"$EZ_DIR/zppy-interfaces"</span>
-<span class="n">ZPPY_DIR</span><span class="o">=</span><span class="s2">"$EZ_DIR/zppy"</span>
-
-<span class="n">CONDA_PROFILE</span><span class="o">=</span><span class="s2">"$HOME_DIR/miniforge3/etc/profile.d/conda.sh"</span>
-<span class="n">TAG_CACHE_FILE</span><span class="o">=</span><span class="s2">"$HOME_DIR/.zppy_test_tag"</span>
+<p>That is atomic, takes no time regardless of how many images the run produced,
+and leaves the previous baseline exactly where it was. Rolling back is promoting
+the old run again:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.promote<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span>show
+python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.promote<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span>run<span class="w"> </span>20260911_000001
+</pre></div>
+</div>
+<p>Promotion reads the run’s own report and manifest, and refuses a run that did
+not pass or that was built from a feature branch:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># After reviewing the differences and deciding the new results are correct:</span>
+python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.promote<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span>run<span class="w"> </span>20260918_000001<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--allow-failed
+</pre></div>
+</div>
+<p>Expected results legitimately change when a dependency improves a plot, so
+<code class="docutils literal notranslate"><span class="pre">--allow-failed</span></code> is a normal part of the workflow – but it should follow
+reviewing the diff viewer, not replace it.</p>
+<p>Release snapshots are another channel rather than another copy:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.promote<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span>run<span class="w"> </span>20260918_000001<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--channel<span class="w"> </span>unified_1.13.0
+</pre></div>
+</div>
+<section id="partial-updates">
+<h3>Partial updates<a class="headerlink" href="#partial-updates" title="Link to this heading"></a></h3>
+<p>Repeat <code class="docutils literal notranslate"><span class="pre">--cfg</span></code> and <code class="docutils literal notranslate"><span class="pre">--task</span></code> to promote only selected entries. The command
+atomically records overrides from each cfg/task pair to the selected run while
+leaving the default and other entries unchanged:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.promote<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span>run<span class="w"> </span>20260918_000001<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--cfg<span class="w"> </span>weekly_comprehensive_v3<span class="w"> </span>--task<span class="w"> </span>pcmdi_diags
+</pre></div>
+</div>
+<p>Partial promotion checks only the selected entries. A passing task can be
+promoted even when another task in that run failed; <code class="docutils literal notranslate"><span class="pre">--allow-failed</span></code> and
+<code class="docutils literal notranslate"><span class="pre">--allow-non-main</span></code> remain available after review. Promote the older run with
+the same selectors to roll back. Promoting without selectors moves the channel
+default and clears its overrides. No files are copied into a baseline.</p>
+<p>A newly added cfg/task pair with no baseline is recorded as <code class="docutils literal notranslate"><span class="pre">not</span> <span class="pre">compared</span></code>;
+it does not produce an image-comparison result until a baseline is available.
+The same applies when the baseline run included the cfg but not the task –
+for instance one promoted from a <code class="docutils literal notranslate"><span class="pre">--task</span></code> subset, or a task added to the cfg
+since – and the report gives that reason. The image checker still reports
+these tasks: each gets a <code class="docutils literal notranslate"><span class="pre">NO</span> <span class="pre">BASELINE</span></code> row with its images listed as new, so
+<code class="docutils literal notranslate"><span class="pre">ZPPY_REQUIRE_BASELINES</span></code> can fail on them. If the image checker itself finds
+no image list, or a list with no entries for a task, it reports that check as
+<code class="docutils literal notranslate"><span class="pre">NO</span> <span class="pre">BASELINE</span></code> in <code class="docutils literal notranslate"><span class="pre">test_images_summary.md</span></code> instead of failing, and the
+other checks still run. Every image such a task produced is listed as new, the
+same way a single new image in a task that has a baseline is. Set <code class="docutils literal notranslate"><span class="pre">ZPPY_REQUIRE_BASELINES=1</span></code> when running
+<code class="docutils literal notranslate"><span class="pre">test_images.py</span></code> to make a missing baseline a failure. A check that raises
+is recorded and fails the image check only after every other check has
+finished; its log is under <code class="docutils literal notranslate"><span class="pre">images_logs/</span></code> with the others.
+After reviewing the run, its first expected results can be promoted normally.
+The manual-test guide documents how to generate the machine-specific cfg output
+for the new template before running it.</p>
+</section>
+<section id="comparing-against-a-specific-baseline">
+<h3>Comparing against a specific baseline<a class="headerlink" href="#comparing-against-a-specific-baseline" title="Link to this heading"></a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">--baseline-dir</span></code> on cfg generation, or <code class="docutils literal notranslate"><span class="pre">ZPPY_CFG_SUITE_BASELINE</span></code> when
+running the image checker directly, compares against a run other than
+<code class="docutils literal notranslate"><span class="pre">latest-main</span></code>.</p>
+<p>Automation accepts repeatable task-wide or cfg/task-specific <code class="docutils literal notranslate"><span class="pre">--baseline</span></code>
+selections. An exact cfg/task selection takes precedence over a task-wide
+selection; otherwise the channel’s resolved default or override is used. A
+selection must name a run that has results for that cfg and task. If the named
+run exists but never ran them, the run stops in <code class="docutils literal notranslate"><span class="pre">prepare</span></code>: calling it <code class="docutils literal notranslate"><span class="pre">not</span>
+<span class="pre">compared</span></code> would let a regression pass, and <code class="docutils literal notranslate"><span class="pre">promote</span></code> treats <code class="docutils literal notranslate"><span class="pre">not</span> <span class="pre">compared</span></code>
+as a first comparison.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.automation<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--baseline<span class="w"> </span><span class="nv">pcmdi_diags</span><span class="o">=</span>20260911_000001<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--baseline<span class="w"> </span>weekly_comprehensive_v3:pcmdi_diags<span class="o">=</span>20260918_000001
+</pre></div>
+</div>
+<p>For <code class="docutils literal notranslate"><span class="pre">--env-type</span> <span class="pre">&lt;repo&gt;=baseline</span></code>, all selected tasks using that repository’s
+environment must resolve to the same run; different selected runs cause a
+clear error. <code class="docutils literal notranslate"><span class="pre">prune</span></code> protects runs referenced by any channel default or
+override, and <code class="docutils literal notranslate"><span class="pre">--older-than</span> <span class="pre">DAYS</span></code> further limits pruning to old candidates.</p>
+</section>
+<section id="deleting-old-runs">
+<h3>Deleting old runs<a class="headerlink" href="#deleting-old-runs" title="Link to this heading"></a></h3>
+<p>Runs a channel points at are kept forever. Other runs are ordered by their
+manifest creation time, oldest first, before applying <code class="docutils literal notranslate"><span class="pre">--keep</span></code>:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>tests.cfg_suite.promote<span class="w"> </span>--machine<span class="w"> </span>chrysalis<span class="w"> </span>prune<span class="w"> </span>--keep<span class="w"> </span><span class="m">8</span>
+<span class="c1"># Reports what it would delete; add --delete to do it.</span>
 </pre></div>
 </div>
 </section>
-<section id="c-run-the-test-script">
-<h3>C. Run the test script<a class="headerlink" href="#c-run-the-test-script" title="Link to this heading"></a></h3>
-<p>Now that we have the test cfg set up, we can run it.</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>screen<span class="w"> </span><span class="c1"># Use `screen`` so that even if the terminal connection is interrupted, the script will keep running.</span>
-<span class="nb">ulimit</span><span class="w"> </span>-s<span class="w"> </span>unlimited<span class="w"> </span><span class="c1"># This is necessary for MPAS-Analysis to work inside `screen`</span>
-<span class="nb">cd</span><span class="w"> </span><span class="si">${</span><span class="nv">test_script_dir</span><span class="si">}</span>/test_yyyymmdd_runN
-cat<span class="w"> </span>zppy_test.cfg<span class="w"> </span><span class="c1"># Make sure changes are there</span>
-<span class="nb">time</span><span class="w"> </span>./run_integration_test.bash<span class="w"> </span>--config<span class="w"> </span>zppy_test.cfg<span class="w"> </span><span class="m">2</span>&gt;<span class="p">&amp;</span><span class="m">1</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>tee<span class="w"> </span>integration_test_runN.log
-<span class="c1"># Ctrl-A D to detach from screen</span>
-screen<span class="w"> </span>-ls<span class="w"> </span><span class="c1"># See what screen sessions you have</span>
-tail<span class="w"> </span>-f<span class="w"> </span>integration_test_runN.log
-</pre></div>
-</div>
-<p>Follow the <code class="docutils literal notranslate"><span class="pre">tail</span></code> output until you get to:</p>
-<div class="highlight-default notranslate"><div class="highlight"><pre><span></span>✓ Phase 3 automated tests complete!
-✓ Remember to run test_images.py manually from a compute node.
-✓ Integration test automation complete!
-</pre></div>
-</div>
 </section>
-<section id="d-review-the-output">
-<h3>D. Review the output<a class="headerlink" href="#d-review-the-output" title="Link to this heading"></a></h3>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># CTRL C # Exit tail</span>
-screen<span class="w"> </span>-R<span class="w"> </span><span class="c1"># The script should have finished and there should be ``time`` output: real, user, sys</span>
-<span class="nb">exit</span><span class="w"> </span><span class="c1"># Exit screen</span>
-<span class="nb">cd</span><span class="w"> </span><span class="si">${</span><span class="nv">test_script_dir</span><span class="si">}</span>/test_yyyymmdd_runN
-cat<span class="w"> </span>integration_test_runN.log
+<section id="generating-cfgs-by-hand">
+<h2>Generating cfgs by hand<a class="headerlink" href="#generating-cfgs-by-hand" title="Link to this heading"></a></h2>
+<p>The cfg suite generates cfgs through a command-line interface, so it never
+edits <code class="docutils literal notranslate"><span class="pre">tests/integration/utils.py</span></code>. The same interface is available directly:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>tests.integration.utils<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--unique-id<span class="w"> </span>my_test_id<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--cfg<span class="w"> </span>weekly_comprehensive_v3<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--task<span class="w"> </span>e3sm_diags<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--env-cmd<span class="w"> </span><span class="s2">"e3sm_diags=source ~/miniforge3/etc/profile.d/conda.sh; conda activate my_diags_env"</span>
 </pre></div>
 </div>
-<p>Let’s review the test script’s output log.</p>
-<p>First, the unit tests. There are two blocks, starting with:</p>
-<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">Running</span> <span class="n">zppy</span><span class="o">-</span><span class="n">interfaces</span> <span class="n">unit</span> <span class="n">tests</span><span class="o">...</span>
-</pre></div>
-</div>
-<p>and</p>
-<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">Running</span> <span class="n">zppy</span> <span class="n">unit</span> <span class="n">tests</span><span class="o">...</span>
-</pre></div>
-</div>
-<p>Second, the output directories status. It should look like the following:</p>
-<div class="highlight-default notranslate"><div class="highlight"><pre><span></span>Checking all status files...
-...
-✓ All status files clean!
-</pre></div>
-</div>
-<p>If some status files were unsuccessful, you’ll want to run the following to review the errors:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nb">cd</span><span class="w"> </span><span class="si">${</span><span class="nv">dir_with_failures</span><span class="si">}</span>
-grep<span class="w"> </span>-v<span class="w"> </span><span class="s2">"OK"</span><span class="w"> </span>*<span class="w"> </span>status<span class="w"> </span><span class="c1"># See what jobs failed</span>
-<span class="c1"># Review errors:</span>
-tail<span class="w"> </span><span class="si">${</span><span class="nv">job_that_failed</span><span class="si">}</span>.o<span class="si">${</span><span class="nv">id_of_job_that_failed</span><span class="si">}</span>
-grep<span class="w"> </span>-i<span class="w"> </span>error<span class="w"> </span><span class="si">${</span><span class="nv">job_that_failed</span><span class="si">}</span>.o<span class="si">${</span><span class="nv">id_of_job_that_failed</span><span class="si">}</span>
-</pre></div>
-</div>
-<p>Third, the integration tests.</p>
-<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">test_last_year</span><span class="o">.</span><span class="n">py</span>
-<span class="n">test_bash_generation</span><span class="o">.</span><span class="n">py</span>
-<span class="n">test_campaign</span><span class="o">.</span><span class="n">py</span>
-<span class="n">test_defaults</span><span class="o">.</span><span class="n">py</span>
-<span class="n">test_bundles</span><span class="o">.</span><span class="n">py</span>
-</pre></div>
-</div>
-<p>Errors here may actually be expected if the expected results haven’t been updated yet to reflect a recently merged pull request. Another reason for errors on <code class="docutils literal notranslate"><span class="pre">test_bundles.py</span></code> in particular is if you didn’t run all the jobs necessary (i.e., if you’re running a partial test).</p>
-<p>If all 3 pieces look good, you can proceed with the final integration test, the image checker.</p>
+<p>Anything not passed keeps its value from <code class="docutils literal notranslate"><span class="pre">TEST_SPECIFICS</span></code>, so editing that
+dict by hand and running <code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">tests/integration/utils.py</span></code> still works for a
+one-off run.</p>
 </section>
-</section>
-<section id="step-8-run-python-tests">
-<h2>Step 8: Run Python tests<a class="headerlink" href="#step-8-run-python-tests" title="Link to this heading"></a></h2>
-<section id="id1">
-<h3>Machine-specific setup<a class="headerlink" href="#id1" title="Link to this heading"></a></h3>
-<p>Chrysalis:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>launch_compute_node<span class="o">()</span>
-<span class="o">{</span>
-<span class="w">    </span>salloc<span class="w"> </span>--nodes<span class="o">=</span><span class="m">1</span><span class="w"> </span>--partition<span class="o">=</span>debug<span class="w"> </span>--time<span class="o">=</span><span class="m">02</span>:00:00<span class="w"> </span>--account<span class="o">=</span>e3sm
-<span class="o">}</span>
-</pre></div>
-</div>
-<p>Compy:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>launch_compute_node<span class="o">()</span>
-<span class="o">{</span>
-<span class="w">    </span>salloc<span class="w"> </span>--nodes<span class="o">=</span><span class="m">1</span><span class="w"> </span>--partition<span class="o">=</span>short<span class="w"> </span>--time<span class="o">=</span><span class="m">01</span>:00:00<span class="w"> </span>--account<span class="o">=</span>e3sm
-<span class="o">}</span>
-</pre></div>
-</div>
-<p>Perlmutter:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>launch_compute_node<span class="o">()</span>
-<span class="o">{</span>
-<span class="w">    </span>salloc<span class="w"> </span>--nodes<span class="o">=</span><span class="m">1</span><span class="w"> </span>--qos<span class="o">=</span>interactive<span class="w"> </span>--time<span class="o">=</span><span class="m">01</span>:00:00<span class="w"> </span>--constraint<span class="o">=</span>cpu<span class="w"> </span>--account<span class="o">=</span>e3sm
-<span class="o">}</span>
-</pre></div>
-</div>
-</section>
-<section id="id2">
-<h3>Process<a class="headerlink" href="#id2" title="Link to this heading"></a></h3>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nb">cd</span><span class="w"> </span><span class="si">${</span><span class="nv">repo_parent_dir</span><span class="si">}</span>/zppy
-git<span class="w"> </span>status
-<span class="c1"># You might have changed branches while you were waiting for jobs to finish.</span>
-<span class="c1"># Make sure you're now back on the correct branch: test-zppy-yyyymmdd</span>
-<span class="c1"># Also confirm you're back in the correct env: zppy-yyyymmdd or the Unified env</span>
-
-<span class="c1"># The image checker test, which we'll run from a compute node:</span>
-launch_compute_node
-
-start_bash_subshell
-<span class="c1"># EITHER:</span>
-<span class="c1"># Activate EITHER a dev environment or the Unified env:</span>
-conda<span class="w"> </span>activate<span class="w"> </span>zppy-yyyymmdd
-<span class="c1"># OR: the command from `activate_unified_env`</span>
-
-pytest<span class="w"> </span>tests/integration/test_images.py
-<span class="c1"># Typically takes between 10 and 20 minutes on Chrysalis and Perlmutter.</span>
-<span class="c1"># Typically takes closer to 50 minutes on Compy.</span>
-cat<span class="w"> </span>test_images_summary.md
-<span class="nb">exit</span><span class="w"> </span><span class="c1"># Exit bash shell</span>
-<span class="nb">exit</span><span class="w"> </span><span class="c1"># Exit compute note</span>
-</pre></div>
-</div>
-<p>In your Markdown report:</p>
-<ul class="simple">
-<li><p>From the <code class="docutils literal notranslate"><span class="pre">pytest</span> <span class="pre">tests/integration/test_images.py</span> <span class="pre">``</span> <span class="pre">command-line</span> <span class="pre">output,</span> <span class="pre">copy</span> <span class="pre">everything</span> <span class="pre">after</span> <span class="pre">``Captured</span> <span class="pre">stdout</span> <span class="pre">call</span></code> to a code block labeled “Output”</p></li>
-<li><p>Copy the results of <code class="docutils literal notranslate"><span class="pre">cat</span> <span class="pre">test_images_summary.md</span></code> to a section labeled “Complete summary table”</p></li>
-<li><p>Make a new section named “Summary table – only failing image-check tests, sorted by task”. For each task that has missing and/or mismatched images, copy the relevant rows from the summary table. Skip this section if there were no failing image-check tests.</p></li>
-<li><p>Note any test failures from the other Python tests.</p></li>
-<li><p>If there were no failures at all, print “All tests pass”</p></li>
-</ul>
-</section>
+<section id="running-the-steps-by-hand">
+<h2>Running the steps by hand<a class="headerlink" href="#running-the-steps-by-hand" title="Link to this heading"></a></h2>
+<p>See <a class="reference internal" href="manual_test.html#manually-testing-zppy"><span class="std std-ref">Manually testing zppy</span></a> for the underlying manual procedure. It remains
+the reference for what each stage does, and is worth following when debugging a
+stage that keeps failing.</p>
 </section>
 </section>
 
