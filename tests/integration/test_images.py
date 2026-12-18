@@ -3,7 +3,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from multiprocessing import get_context
-from typing import Dict, List
+from typing import Dict, List, Tuple
 
 from tests.integration.image_checker import (
     Results,
@@ -11,9 +11,7 @@ from tests.integration.image_checker import (
     set_up_and_run_image_checker,
 )
 from tests.integration.utils import get_expansions
-
-V3_CASE_NAME = "v3.LR.historical_0051"
-V2_CASE_NAME = "v2.LR.historical_0201"
+from tests.integration.weekly_cfgs import WEEKLY_CFGS
 
 
 def intersect_tasks(
@@ -25,143 +23,18 @@ def intersect_tasks(
 def prepare_test_configs(
     expansions: Dict, diff_dir_suffix: str, requested_tasks: List[str]
 ) -> List[tuple]:
-    """Prepare test configurations based on expansions."""
-    test_configs = []
-
-    # Weekly tests
-    print("Preparing weekly cfg tests")
-    if "weekly_comprehensive_v2" in expansions["cfgs_to_run"]:
-        available_tasks = ["e3sm_diags", "mpas_analysis", "global_time_series", "ilamb"]
-        tasks_to_run = intersect_tasks(available_tasks, requested_tasks)
-        test_configs.append(
-            (
-                "comprehensive_v2",
-                V2_CASE_NAME,
-                expansions,
-                diff_dir_suffix,
-                tasks_to_run,
-            )
+    """Prepare one image check per selected weekly cfg."""
+    return [
+        (
+            cfg.test_name,
+            cfg.case,
+            expansions,
+            diff_dir_suffix,
+            intersect_tasks(list(cfg.image_tasks), requested_tasks),
         )
-
-    if "weekly_comprehensive_v3" in expansions["cfgs_to_run"]:
-        # Adds pcmdi_diags
-        available_tasks = [
-            "e3sm_diags",
-            "mpas_analysis",
-            "global_time_series",
-            "ilamb",
-            "pcmdi_diags",
-        ]
-        tasks_to_run = intersect_tasks(available_tasks, requested_tasks)
-        test_configs.append(
-            (
-                "comprehensive_v3",
-                V3_CASE_NAME,
-                expansions,
-                diff_dir_suffix,
-                tasks_to_run,
-            )
-        )
-
-    if "weekly_bundles" in expansions["cfgs_to_run"]:
-        # No mpas_analysis
-        available_tasks = ["e3sm_diags", "global_time_series", "ilamb"]
-        tasks_to_run = intersect_tasks(available_tasks, requested_tasks)
-        test_configs.append(
-            (
-                "bundles",
-                V3_CASE_NAME,
-                expansions,
-                diff_dir_suffix,
-                tasks_to_run,
-            )
-        )
-
-    # Legacy 3.1.0 comprehensive tests
-    print("Preparing legacy 3.1.0 cfg tests")
-    if "weekly_legacy_3.1.0_comprehensive_v2" in expansions["cfgs_to_run"]:
-        available_tasks = ["e3sm_diags", "mpas_analysis", "global_time_series", "ilamb"]
-        tasks_to_run = intersect_tasks(available_tasks, requested_tasks)
-        test_configs.append(
-            (
-                "legacy_3.1.0_comprehensive_v2",
-                V2_CASE_NAME,
-                expansions,
-                diff_dir_suffix,
-                tasks_to_run,
-            )
-        )
-
-    if "weekly_legacy_3.1.0_comprehensive_v3" in expansions["cfgs_to_run"]:
-        available_tasks = ["e3sm_diags", "mpas_analysis", "global_time_series", "ilamb"]
-        tasks_to_run = intersect_tasks(available_tasks, requested_tasks)
-        test_configs.append(
-            (
-                "legacy_3.1.0_comprehensive_v3",
-                V3_CASE_NAME,
-                expansions,
-                diff_dir_suffix,
-                tasks_to_run,
-            )
-        )
-
-    if "weekly_legacy_3.1.0_bundles" in expansions["cfgs_to_run"]:
-        # No mpas_analysis
-        available_tasks = ["e3sm_diags", "global_time_series", "ilamb"]
-        tasks_to_run = intersect_tasks(available_tasks, requested_tasks)
-        test_configs.append(
-            (
-                "legacy_3.1.0_bundles",
-                V3_CASE_NAME,
-                expansions,
-                diff_dir_suffix,
-                tasks_to_run,
-            )
-        )
-
-    # Legacy 3.0.0 comprehensive tests
-    print("Preparing legacy 3.0.0 cfg tests")
-    if "weekly_legacy_3.0.0_comprehensive_v2" in expansions["cfgs_to_run"]:
-        available_tasks = ["e3sm_diags", "mpas_analysis", "global_time_series", "ilamb"]
-        tasks_to_run = intersect_tasks(available_tasks, requested_tasks)
-        test_configs.append(
-            (
-                "legacy_3.0.0_comprehensive_v2",
-                V2_CASE_NAME,
-                expansions,
-                diff_dir_suffix,
-                tasks_to_run,
-            )
-        )
-
-    if "weekly_legacy_3.0.0_comprehensive_v3" in expansions["cfgs_to_run"]:
-        available_tasks = ["e3sm_diags", "mpas_analysis", "global_time_series", "ilamb"]
-        tasks_to_run = intersect_tasks(available_tasks, requested_tasks)
-        test_configs.append(
-            (
-                "legacy_3.0.0_comprehensive_v3",
-                V3_CASE_NAME,
-                expansions,
-                diff_dir_suffix,
-                tasks_to_run,
-            )
-        )
-
-    if "weekly_legacy_3.0.0_bundles" in expansions["cfgs_to_run"]:
-        # No mpas_analysis
-        available_tasks = ["e3sm_diags", "global_time_series", "ilamb"]
-        tasks_to_run = intersect_tasks(available_tasks, requested_tasks)
-        test_configs.append(
-            (
-                "legacy_3.0.0_bundles",
-                V3_CASE_NAME,
-                expansions,
-                diff_dir_suffix,
-                tasks_to_run,
-            )
-        )
-
-    return test_configs
+        for cfg in WEEKLY_CFGS
+        if cfg.name in expansions["cfgs_to_run"]
+    ]
 
 
 def map_cfg_to_test_name(cfg: str) -> str:
@@ -212,6 +85,8 @@ def run_test(
 ) -> tuple[str, Dict[str, Results], str]:
     """Run a single test and return its name, results dict, and captured output."""
     captured_output = StringIO()
+    os.makedirs("images_logs", exist_ok=True)
+    log_filename = f"images_logs/test_{test_name}.log"
 
     try:
         test_results_dict: Dict[str, Results] = dict()
@@ -230,40 +105,52 @@ def run_test(
         output = captured_output.getvalue()
 
         # Write to individual log file
-        log_filename = f"images_logs/test_{test_name}.log"
-        os.makedirs(
-            "images_logs", exist_ok=True
-        )  # Creates directory if it doesn't exist
         with open(log_filename, "w") as f:
             f.write(output)
 
         return test_name, test_results_dict, output
     except Exception as e:
         output = captured_output.getvalue()
-        # Still write the partial output
-        log_filename = f"test_{test_name}.log"
+        # Still write the partial output, beside the other tests' logs.
         with open(log_filename, "w") as f:
             f.write(output)
         raise e
 
 
+def evaluate_results(
+    ordered_results_dict: Dict[str, Results],
+) -> Tuple[List[str], List[str]]:
+    """Return the checks that failed and the checks that had no baseline."""
+    failed_keys: List[str] = []
+    no_baseline_keys: List[str] = []
+    for key, tr in ordered_results_dict.items():
+        if tr.baseline_missing:
+            no_baseline_keys.append(key)
+        elif tr.image_count_total != tr.image_count_correct:
+            failed_keys.append(key)
+    return failed_keys, no_baseline_keys
+
+
 def test_images():
-    # To test a different branch, set this to True, and manually set the expansions.
-    TEST_DIFFERENT_EXPANSIONS = False
-    if TEST_DIFFERENT_EXPANSIONS:
-        expansions = dict()
-        # Example settings:
-        expansions["expected_dir"] = "/lcrc/group/e3sm/public_html/zppy_test_resources/"
-        expansions["user_www"] = (
-            "/lcrc/group/e3sm/public_html/diagnostic_output/ac.forsyth2/"
-        )
-        expansions["unique_id"] = "test_zppy_20250401"
-        diff_dir_suffix = "_test_pr699_try6"
-    else:
-        expansions = get_expansions()
-        diff_dir_suffix = ""
+    """Compare a run's plots against the promoted baseline.
+
+    The run and the baseline are both read from the shared cfg-suite root:
+    `ZPPY_CFG_SUITE_DIR` names the run under test, defaulting to whatever
+    `get_expansions` resolves, and the baseline is whichever run `latest-main`
+    points at. Set `ZPPY_CFG_SUITE_BASELINE` to compare against a different
+    promoted run, and `ZPPY_IMAGE_DIFF_SUFFIX` to keep a previous attempt's
+    diffs.
+    """
+    expansions = get_expansions(
+        run_dir=os.environ.get("ZPPY_CFG_SUITE_DIR") or None,
+        baseline_dir=os.environ.get("ZPPY_CFG_SUITE_BASELINE") or None,
+    )
+    diff_dir_suffix = os.environ.get("ZPPY_IMAGE_DIFF_SUFFIX", "")
 
     test_results_dict: Dict[str, Results] = dict()
+    # Tests that raised. They are recorded and the rest carry on, so one broken
+    # check does not throw away every other check's results.
+    worker_errors: Dict[str, Exception] = dict()
     requested_tasks: List[str] = list(expansions["tasks_to_run"])
 
     # Prepare test configurations
@@ -272,7 +159,7 @@ def test_images():
     try:
         # Run tests in parallel using ProcessPoolExecutor for isolated stdout/stderr
         print(f"Running {len(test_configs)} tests in parallel")
-        print("Individual test logs will be written to test_<name>.log files")
+        print("Individual test logs will be written to images_logs/test_<name>.log")
         with ProcessPoolExecutor(
             max_workers=6, mp_context=get_context("forkserver")
         ) as executor:
@@ -289,17 +176,15 @@ def test_images():
                     # Merge all results from this test into the main dict
                     test_results_dict.update(results_dict)
                     print(
-                        f"✓ Completed: {test_name} ({len(results_dict)} tasks) (log: test_{test_name}.log)"
+                        f"✓ Completed: {test_name} ({len(results_dict)} tasks)"
+                        f" (log: images_logs/test_{test_name}.log)"
                     )
                 except Exception as e:
                     print(f"✗ Test {test_name} generated an exception: {e}")
-                    # Still try to write partial results
-                    construct_markdown_summary_table(
-                        test_results_dict, "early_test_images_summary.md"
-                    )
-                    raise e
+                    worker_errors[test_name] = e
 
     except Exception as e:
+        # The executor itself failed, not one test.
         construct_markdown_summary_table(
             test_results_dict, "early_test_images_summary.md"
         )
@@ -312,26 +197,58 @@ def test_images():
 
     print("\nTest Summary:")
     # Using alignment specifiers:
-    print(f"{'Test':<50} {'Total':>10} {'Correct':>10} {'Status':>10}")
-    print("-" * 82)
+    print(f"{'Test':<50} {'Total':>10} {'Correct':>10} {'Status':>14}")
+    print("-" * 86)
 
-    all_passed = True
+    failed_keys, no_baseline_keys = evaluate_results(ordered_results_dict)
     for key, tr in ordered_results_dict.items():
-        status = (
-            "✓ PASS" if tr.image_count_total == tr.image_count_correct else "✗ FAIL"
-        )
-        if tr.image_count_total != tr.image_count_correct:
-            all_passed = False
+        if tr.baseline_missing:
+            status = "⚠ NO BASELINE"
+        elif key in failed_keys:
+            status = "✗ FAIL"
+        else:
+            status = "✓ PASS"
         print(
-            f"{key:<50} {tr.image_count_total:>10} {tr.image_count_correct:>10} {status:>10}"
+            f"{key:<50} {tr.image_count_total:>10} {tr.image_count_correct:>10} {status:>14}"
         )
 
-    print("-" * 82)
+    print("-" * 86)
 
-    if not all_passed:
+    if failed_keys:
         print(
-            "\n⚠ Some tests had mismatched or missing images. Check individual log files for details."
+            "\n✗ Some tests had mismatched or missing images. Check individual log files for details."
+        )
+    if no_baseline_keys:
+        print(
+            "\n⚠ No baseline for: "
+            + ", ".join(no_baseline_keys)
+            + "\n  Nothing was compared for these. Promote a reviewed run that"
+            " includes them to create one."
+        )
+    new_image_counts = {
+        key: tr.image_count_new
+        for key, tr in ordered_results_dict.items()
+        if tr.image_count_new and not tr.baseline_missing
+    }
+    if new_image_counts:
+        # Informational only: nothing to compare them against, and the usual
+        # fix is to promote a baseline that includes them.
+        print(
+            "\nℹ Images this run produced that the baseline lacks (not a failure): "
+            + ", ".join(f"{key} ({count})" for key, count in new_image_counts.items())
+            + "\n  See new_images.txt in each task's check directory."
+        )
+    if worker_errors:
+        print(
+            "\n✗ Some tests raised exceptions: "
+            + ", ".join(f"{name} ({err})" for name, err in worker_errors.items())
         )
 
-    for tr in ordered_results_dict.values():
-        assert tr.image_count_total == tr.image_count_correct
+    # A missing baseline is a loud warning by default, since adding a cfg or
+    # task always needs a first promotion. ZPPY_REQUIRE_BASELINES=1 makes it a
+    # failure.
+    require_baselines = os.environ.get("ZPPY_REQUIRE_BASELINES") == "1"
+    assert not worker_errors, f"Tests raised exceptions: {worker_errors}"
+    assert not failed_keys, f"Image check failures: {failed_keys}"
+    if require_baselines:
+        assert not no_baseline_keys, f"Missing baselines: {no_baseline_keys}"
