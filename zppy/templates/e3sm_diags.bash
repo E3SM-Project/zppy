@@ -270,6 +270,8 @@ params = [param]
 {%- if ("lat_lon_land" in sets) %}
 land_param = LatLonLandParameter()
 land_param.test_data_path = '${climo_dir_primary_land}'
+land_param.test_name = '${case}'
+land_param.short_test_name = short_name
 {% if run_type == "model_vs_obs" %}
 # Obs
 land_param.reference_data_path = '{{ reference_data_path_land }}'
@@ -280,9 +282,9 @@ land_param.ref_name = '${ref_name}'
 land_param.short_ref_name = '{{ short_ref_name }}'
 # Optionally, swap test and reference model
 if {{ swap_test_ref }}:
-   land_param.test_data_path, param.reference_data_path = param.reference_data_path, param.test_data_path
-   land_param.test_name, param.ref_name = param.ref_name, param.test_name
-   land_param.short_test_name, param.short_ref_name = param.short_ref_name, param.short_test_name
+   land_param.test_data_path, land_param.reference_data_path = land_param.reference_data_path, land_param.test_data_path
+   land_param.test_name, land_param.ref_name = land_param.ref_name, land_param.test_name
+   land_param.short_test_name, land_param.short_ref_name = land_param.short_ref_name, land_param.short_test_name
 {%- endif %}
 params.append(land_param)
 {%- endif %}
@@ -448,6 +450,7 @@ params.append(precip_pdf_param)
 {%- if "diurnal_cycle" in sets %}
 dc_param = DiurnalCycleParameter()
 dc_param.test_data_path = '${climo_diurnal_dir_primary}'
+dc_param.test_name = '${case}'
 dc_param.short_test_name = short_name
 # Plotting diurnal cycle amplitude on different scales. Default is True
 dc_param.normalize_test_amp = False
@@ -499,6 +502,7 @@ params.append(streamflow_param)
 {%- if "tc_analysis" in sets %}
 tc_param = TCAnalysisParameter()
 tc_param.test_data_path = "{{ output }}/post/atm/tc-analysis_${Y1}_${Y2}"
+tc_param.test_name = '${case}'
 tc_param.short_test_name = short_name
 tc_param.test_start_yr = "${Y1}"
 tc_param.test_end_yr = "${Y2}"
