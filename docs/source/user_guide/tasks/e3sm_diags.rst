@@ -470,6 +470,26 @@ Parameters at the top-level
 
 For top-level parameters, see :ref:`top-level parameters <parameters-top-level>`.
 
+Rerunning a subset of diagnostics
+---------------------------------
+
+E3SM Diags lists a command to recreate each figure in the figure's output
+metadata. To rerun a subset of diagnostics, copy that command and edit options
+such as ``--variables``, ``--seasons``, or ``--regions``.
+
+For sets that use climatology files, ``zppy`` keeps a directory of links for
+each case and year range, and the data paths in the command point to it:
+``<output>/post/atm/<grid>/clim_links/<case>_<years>/``. In model-vs-model runs,
+the reference case has its own directory, named with ``ref_name``.
+
+Land and diurnal cycle climatologies follow the same pattern, under
+``post/lnd/<grid>/`` and in ``clim_<climo_diurnal_frequency>_links/``.
+
+The command works only while the original climatology files are still in place
+and readable. Data with the same case name, grid, and years are expected to be
+identical and share a directory. If a link is changed to point to a different
+file, the job log has a warning.
+
 Dependencies
 ------------
 
