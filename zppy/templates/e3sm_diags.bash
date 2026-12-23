@@ -46,6 +46,27 @@ workdir=tmp.{{ prefix }}.${id}.${hash}
 mkdir ${workdir}
 cd ${workdir}
 
+# Links to the input climo files are kept after the run, one directory per case and
+# year range, so the paths recorded by e3sm_diags can be used to rerun a subset of
+# diagnostics. Reference directories end in _ref, so test and reference data with
+# the same case and years stay separate.
+link_climo_file()
+{
+  # Jobs may share these directories, so only touch a link that is missing or
+  # points to another file. Check again on failure, in case another job just made it.
+  climo_file=$1
+  climo_link=$2/$(basename "$1")
+  if [[ ! -e "${climo_file}" ]]; then
+    echo "ERROR: climo file not found: ${climo_file}"
+    return 1
+  fi
+  [[ "${climo_link}" -ef "${climo_file}" ]] && return 0
+  if [[ -e "${climo_link}" ]]; then
+    echo "WARNING: ${climo_link} pointed to $(realpath "${climo_link}"), now to ${climo_file}"
+  fi
+  ln -sf "${climo_file}" "${climo_link}" || [[ "${climo_link}" -ef "${climo_file}" ]]
+}
+
 create_links_climo()
 {
   climo_dir_source=$1
@@ -55,15 +76,18 @@ create_links_climo()
   end_year=$5
   error_num=$6
   mkdir -p ${climo_dir_destination}
-  cd ${climo_dir_destination}
+  # Remove links left from an earlier run whose files are gone.
+  find ${climo_dir_destination} -maxdepth 1 -xtype l -delete
   # Glob covers both EAM monthly (${case}_VAR_*) and EAMxx monthly (${case}.{stream}_VAR_*).
-  cp -s ${climo_dir_source}/${nc_prefix}*_${begin_year}??_${end_year}??_climo.nc .
-  if [ $? != 0 ]; then
-    cd {{ scriptDir }}
-    echo "ERROR (${error_num})" > {{ prefix }}.status
-    exit ${error_num}
-  fi
-  cd ..
+  for f in ${climo_dir_source}/${nc_prefix}*_${begin_year}??_${end_year}??_climo.nc
+  do
+    link_climo_file "${f}" "${climo_dir_destination}"
+    if [ $? != 0 ]; then
+      cd {{ scriptDir }}
+      echo "ERROR (${error_num})" > {{ prefix }}.status
+      exit ${error_num}
+    fi
+  done
 }
 
 create_links_climo_diurnal()
@@ -75,64 +99,55 @@ create_links_climo_diurnal()
   end_year=$5
   error_num=$6
   mkdir -p ${climo_diurnal_dir_destination}
-  cd ${climo_diurnal_dir_destination}
-  cp -s ${climo_diurnal_dir_source}/${nc_prefix}.*_*_${begin_year}??_${end_year}??_climo.nc .
-  if [ $? != 0 ]; then
-    cd {{ scriptDir }}
-    echo "ERROR (${error_num})" > {{ prefix }}.status
-    exit ${error_num}
-  fi
-  cd ..
+  # Remove links left from an earlier run whose files are gone.
+  find ${climo_diurnal_dir_destination} -maxdepth 1 -xtype l -delete
+  for f in ${climo_diurnal_dir_source}/${nc_prefix}.*_*_${begin_year}??_${end_year}??_climo.nc
+  do
+    link_climo_file "${f}" "${climo_diurnal_dir_destination}"
+    if [ $? != 0 ]; then
+      cd {{ scriptDir }}
+      echo "ERROR (${error_num})" > {{ prefix }}.status
+      exit ${error_num}
+    fi
+  done
 }
 
 {%- if ("lat_lon_land" in sets) %}
-{% if run_type == "model_vs_obs" %}
-climo_dir_primary_land=climo_land
-{% elif run_type == "model_vs_model" %}
-climo_dir_primary_land=climo_test_land
-{%- endif %}
+climo_dir_primary_land={{ output }}/post/lnd/{{ grid }}/clim_links/${case}_${Y1}-${Y2}
 # Create local links to input climo files
 climo_dir_source={{ output }}/post/lnd/{{ grid }}/clim/{{ '%dyr' % (year2-year1+1) }}
 create_links_climo ${climo_dir_source} ${climo_dir_primary_land} ${case} ${Y1} ${Y2} 1
 {% if run_type == "model_vs_model" %}
 # Create local links to input climo files (ref model)
 climo_dir_source={{ reference_data_path }}/{{ '%dyr' % (ref_year2-ref_year1+1) }}
-climo_dir_ref_land=climo_ref_land
+climo_dir_ref_land={{ output }}/post/lnd/{{ grid }}/clim_links/{{ ref_name }}_${ref_Y1}-${ref_Y2}_ref
 create_links_climo ${climo_dir_source} ${climo_dir_ref_land} {{ ref_name }} ${ref_Y1} ${ref_Y2} 2
 {%- endif %}
 {%- endif %}
 
 {%- if ("lat_lon" in sets) or ("zonal_mean_xy" in sets) or ("zonal_mean_2d" in sets) or ("polar" in sets) or ("cosp_histogram" in sets) or ("meridional_mean_2d" in sets) or ("annual_cycle_zonal_mean" in sets) or ("zonal_mean_2d_stratosphere" in sets) %}
-{% if run_type == "model_vs_obs" %}
-climo_dir_primary=climo
-{% elif run_type == "model_vs_model" %}
-climo_dir_primary=climo_test
-{%- endif %}
+climo_dir_primary={{ output }}/post/atm/{{ grid }}/clim_links/${case}_${Y1}-${Y2}
 # Create local links to input climo files
 climo_dir_source={{ output }}/post/atm/{{ grid }}/clim/{{ '%dyr' % (year2-year1+1) }}
 create_links_climo ${climo_dir_source} ${climo_dir_primary} ${case} ${Y1} ${Y2} 3
 {% if run_type == "model_vs_model" %}
 # Create local links to input climo files (ref model)
 climo_dir_source={{ reference_data_path }}/{{ '%dyr' % (ref_year2-ref_year1+1) }}
-climo_dir_ref=climo_ref
+climo_dir_ref={{ output }}/post/atm/{{ grid }}/clim_links/{{ ref_name }}_${ref_Y1}-${ref_Y2}_ref
 create_links_climo ${climo_dir_source} ${climo_dir_ref} {{ ref_name }} ${ref_Y1} ${ref_Y2} 4
 {%- endif %}
 {%- endif %}
 
 
 {%- if "diurnal_cycle" in sets %}
-{% if run_type == "model_vs_obs" %}
-climo_diurnal_dir_primary=climo_{{ climo_diurnal_frequency }}
-{% elif run_type == "model_vs_model" %}
-climo_diurnal_dir_primary=climo_{{ climo_diurnal_frequency }}_test
-{%- endif %}
+climo_diurnal_dir_primary={{ output }}/post/atm/{{ grid }}/clim_{{ climo_diurnal_frequency }}_links/${case}_${Y1}-${Y2}
 # Create local links to input diurnal cycle climo files
 climo_diurnal_dir_source={{ output }}/post/atm/{{ grid }}/clim_{{ climo_diurnal_frequency }}/{{ '%dyr' % (year2-year1+1) }}
 create_links_climo_diurnal ${climo_diurnal_dir_source} ${climo_diurnal_dir_primary} ${case} ${Y1} ${Y2} 5
 {% if run_type == "model_vs_model" %}
 # Create local links to input climo files (ref model)
 climo_diurnal_dir_source={{ reference_data_path_climo_diurnal }}/{{ '%dyr' % (ref_year2-ref_year1+1) }}
-climo_diurnal_dir_ref=climo_diurnal_ref
+climo_diurnal_dir_ref={{ output }}/post/atm/{{ grid }}/clim_{{ climo_diurnal_frequency }}_links/{{ ref_name }}_${ref_Y1}-${ref_Y2}_ref
 create_links_climo_diurnal ${climo_diurnal_dir_source} ${climo_diurnal_dir_ref} {{ ref_name }} ${ref_Y1} ${ref_Y2} 6
 {%- endif %}
 {%- endif %}
@@ -263,6 +278,8 @@ params = [param]
 {%- if ("lat_lon_land" in sets) %}
 land_param = LatLonLandParameter()
 land_param.test_data_path = '${climo_dir_primary_land}'
+land_param.test_name = '${case}'
+land_param.short_test_name = short_name
 {% if run_type == "model_vs_obs" %}
 # Obs
 land_param.reference_data_path = '{{ reference_data_path_land }}'
@@ -273,9 +290,9 @@ land_param.ref_name = '${ref_name}'
 land_param.short_ref_name = '{{ short_ref_name }}'
 # Optionally, swap test and reference model
 if {{ swap_test_ref }}:
-   land_param.test_data_path, param.reference_data_path = param.reference_data_path, param.test_data_path
-   land_param.test_name, param.ref_name = param.ref_name, param.test_name
-   land_param.short_test_name, param.short_ref_name = param.short_ref_name, param.short_test_name
+   land_param.test_data_path, land_param.reference_data_path = land_param.reference_data_path, land_param.test_data_path
+   land_param.test_name, land_param.ref_name = land_param.ref_name, land_param.test_name
+   land_param.short_test_name, land_param.short_ref_name = land_param.short_ref_name, land_param.short_test_name
 {%- endif %}
 params.append(land_param)
 {%- endif %}
@@ -303,6 +320,8 @@ if {{ swap_test_ref }}:
    enso_param.test_data_path, enso_param.reference_data_path = enso_param.reference_data_path, enso_param.test_data_path
    enso_param.test_name, enso_param.ref_name = enso_param.ref_name, enso_param.test_name
    enso_param.short_test_name, enso_param.short_ref_name = enso_param.short_ref_name, enso_param.short_test_name
+   enso_param.test_start_yr, enso_param.ref_start_yr = enso_param.ref_start_yr, enso_param.test_start_yr
+   enso_param.test_end_yr, enso_param.ref_end_yr = enso_param.ref_end_yr, enso_param.test_end_yr
 {%- endif %}
 params.append(enso_param)
 {%- endif %}
@@ -329,6 +348,8 @@ if {{ swap_test_ref }}:
    trop_param.test_data_path, trop_param.reference_data_path = trop_param.reference_data_path, trop_param.test_data_path
    trop_param.test_name, trop_param.ref_name = trop_param.ref_name, trop_param.test_name
    trop_param.short_test_name, trop_param.short_ref_name = trop_param.short_ref_name, trop_param.short_test_name
+   trop_param.test_start_yr, trop_param.ref_start_yr = trop_param.ref_start_yr, trop_param.test_start_yr
+   trop_param.test_end_yr, trop_param.ref_end_yr = trop_param.ref_end_yr, trop_param.test_end_yr
 {%- endif %}
 params.append(trop_param)
 {%- endif %}
@@ -359,6 +380,8 @@ if {{ swap_test_ref }}:
    qbo_param.test_data_path, qbo_param.reference_data_path = qbo_param.reference_data_path, qbo_param.test_data_path
    qbo_param.test_name, qbo_param.ref_name = qbo_param.ref_name, qbo_param.test_name
    qbo_param.short_test_name, qbo_param.short_ref_name = qbo_param.short_ref_name, qbo_param.short_test_name
+   qbo_param.test_start_yr, qbo_param.ref_start_yr = qbo_param.ref_start_yr, qbo_param.test_start_yr
+   qbo_param.test_end_yr, qbo_param.ref_end_yr = qbo_param.ref_end_yr, qbo_param.test_end_yr
 {%- endif %}
 params.append(qbo_param)
 {%- endif %}
@@ -406,6 +429,8 @@ if {{ swap_test_ref }}:
    mp_param.test_data_path, mp_param.reference_data_path = mp_param.reference_data_path, mp_param.test_data_path
    mp_param.test_name, mp_param.ref_name = mp_param.ref_name, mp_param.test_name
    mp_param.short_test_name, mp_param.short_ref_name = mp_param.short_ref_name, mp_param.short_test_name
+   mp_param.test_start_yr, mp_param.ref_start_yr = mp_param.ref_start_yr, mp_param.test_start_yr
+   mp_param.test_end_yr, mp_param.ref_end_yr = mp_param.ref_end_yr, mp_param.test_end_yr
 {%- endif %}
 params.append(mp_param)
 {%- endif %}
@@ -434,6 +459,8 @@ if {{ swap_test_ref }}:
    precip_pdf_param.test_data_path, precip_pdf_param.reference_data_path = precip_pdf_param.reference_data_path, precip_pdf_param.test_data_path
    precip_pdf_param.test_name, precip_pdf_param.ref_name = precip_pdf_param.ref_name, precip_pdf_param.test_name
    precip_pdf_param.short_test_name, precip_pdf_param.short_ref_name = precip_pdf_param.short_ref_name, precip_pdf_param.short_test_name
+   precip_pdf_param.test_start_yr, precip_pdf_param.ref_start_yr = precip_pdf_param.ref_start_yr, precip_pdf_param.test_start_yr
+   precip_pdf_param.test_end_yr, precip_pdf_param.ref_end_yr = precip_pdf_param.ref_end_yr, precip_pdf_param.test_end_yr
 {%- endif %}
 params.append(precip_pdf_param)
 {%- endif %}
@@ -441,6 +468,7 @@ params.append(precip_pdf_param)
 {%- if "diurnal_cycle" in sets %}
 dc_param = DiurnalCycleParameter()
 dc_param.test_data_path = '${climo_diurnal_dir_primary}'
+dc_param.test_name = '${case}'
 dc_param.short_test_name = short_name
 # Plotting diurnal cycle amplitude on different scales. Default is True
 dc_param.normalize_test_amp = False
@@ -485,6 +513,8 @@ if {{ swap_test_ref }}:
    streamflow_param.test_data_path, streamflow_param.reference_data_path = streamflow_param.reference_data_path, streamflow_param.test_data_path
    streamflow_param.test_name, streamflow_param.ref_name = streamflow_param.ref_name, streamflow_param.test_name
    streamflow_param.short_test_name, streamflow_param.short_ref_name = streamflow_param.short_ref_name, streamflow_param.short_test_name
+   streamflow_param.test_start_yr, streamflow_param.ref_start_yr = streamflow_param.ref_start_yr, streamflow_param.test_start_yr
+   streamflow_param.test_end_yr, streamflow_param.ref_end_yr = streamflow_param.ref_end_yr, streamflow_param.test_end_yr
 {%- endif %}
 params.append(streamflow_param)
 {%- endif %}
@@ -492,6 +522,7 @@ params.append(streamflow_param)
 {%- if "tc_analysis" in sets %}
 tc_param = TCAnalysisParameter()
 tc_param.test_data_path = "{{ output }}/post/atm/tc-analysis_${Y1}_${Y2}"
+tc_param.test_name = '${case}'
 tc_param.short_test_name = short_name
 tc_param.test_start_yr = "${Y1}"
 tc_param.test_end_yr = "${Y2}"
@@ -514,6 +545,8 @@ if {{ swap_test_ref }}:
    tc_param.test_data_path, tc_param.reference_data_path = tc_param.reference_data_path, tc_param.test_data_path
    tc_param.test_name, tc_param.ref_name = tc_param.ref_name, tc_param.test_name
    tc_param.short_test_name, tc_param.short_ref_name = tc_param.short_ref_name, tc_param.short_test_name
+   tc_param.test_start_yr, tc_param.ref_start_yr = tc_param.ref_start_yr, tc_param.test_start_yr
+   tc_param.test_end_yr, tc_param.ref_end_yr = tc_param.ref_end_yr, tc_param.test_end_yr
 {%- endif %}
 params.append(tc_param)
 {%- endif %}
