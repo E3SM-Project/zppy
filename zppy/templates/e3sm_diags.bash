@@ -312,6 +312,8 @@ if {{ swap_test_ref }}:
    enso_param.test_data_path, enso_param.reference_data_path = enso_param.reference_data_path, enso_param.test_data_path
    enso_param.test_name, enso_param.ref_name = enso_param.ref_name, enso_param.test_name
    enso_param.short_test_name, enso_param.short_ref_name = enso_param.short_ref_name, enso_param.short_test_name
+   enso_param.test_start_yr, enso_param.ref_start_yr = enso_param.ref_start_yr, enso_param.test_start_yr
+   enso_param.test_end_yr, enso_param.ref_end_yr = enso_param.ref_end_yr, enso_param.test_end_yr
 {%- endif %}
 params.append(enso_param)
 {%- endif %}
@@ -338,6 +340,8 @@ if {{ swap_test_ref }}:
    trop_param.test_data_path, trop_param.reference_data_path = trop_param.reference_data_path, trop_param.test_data_path
    trop_param.test_name, trop_param.ref_name = trop_param.ref_name, trop_param.test_name
    trop_param.short_test_name, trop_param.short_ref_name = trop_param.short_ref_name, trop_param.short_test_name
+   trop_param.test_start_yr, trop_param.ref_start_yr = trop_param.ref_start_yr, trop_param.test_start_yr
+   trop_param.test_end_yr, trop_param.ref_end_yr = trop_param.ref_end_yr, trop_param.test_end_yr
 {%- endif %}
 params.append(trop_param)
 {%- endif %}
@@ -368,6 +372,8 @@ if {{ swap_test_ref }}:
    qbo_param.test_data_path, qbo_param.reference_data_path = qbo_param.reference_data_path, qbo_param.test_data_path
    qbo_param.test_name, qbo_param.ref_name = qbo_param.ref_name, qbo_param.test_name
    qbo_param.short_test_name, qbo_param.short_ref_name = qbo_param.short_ref_name, qbo_param.short_test_name
+   qbo_param.test_start_yr, qbo_param.ref_start_yr = qbo_param.ref_start_yr, qbo_param.test_start_yr
+   qbo_param.test_end_yr, qbo_param.ref_end_yr = qbo_param.ref_end_yr, qbo_param.test_end_yr
 {%- endif %}
 params.append(qbo_param)
 {%- endif %}
@@ -415,6 +421,8 @@ if {{ swap_test_ref }}:
    mp_param.test_data_path, mp_param.reference_data_path = mp_param.reference_data_path, mp_param.test_data_path
    mp_param.test_name, mp_param.ref_name = mp_param.ref_name, mp_param.test_name
    mp_param.short_test_name, mp_param.short_ref_name = mp_param.short_ref_name, mp_param.short_test_name
+   mp_param.test_start_yr, mp_param.ref_start_yr = mp_param.ref_start_yr, mp_param.test_start_yr
+   mp_param.test_end_yr, mp_param.ref_end_yr = mp_param.ref_end_yr, mp_param.test_end_yr
 {%- endif %}
 params.append(mp_param)
 {%- endif %}
@@ -443,6 +451,8 @@ if {{ swap_test_ref }}:
    precip_pdf_param.test_data_path, precip_pdf_param.reference_data_path = precip_pdf_param.reference_data_path, precip_pdf_param.test_data_path
    precip_pdf_param.test_name, precip_pdf_param.ref_name = precip_pdf_param.ref_name, precip_pdf_param.test_name
    precip_pdf_param.short_test_name, precip_pdf_param.short_ref_name = precip_pdf_param.short_ref_name, precip_pdf_param.short_test_name
+   precip_pdf_param.test_start_yr, precip_pdf_param.ref_start_yr = precip_pdf_param.ref_start_yr, precip_pdf_param.test_start_yr
+   precip_pdf_param.test_end_yr, precip_pdf_param.ref_end_yr = precip_pdf_param.ref_end_yr, precip_pdf_param.test_end_yr
 {%- endif %}
 params.append(precip_pdf_param)
 {%- endif %}
@@ -495,6 +505,8 @@ if {{ swap_test_ref }}:
    streamflow_param.test_data_path, streamflow_param.reference_data_path = streamflow_param.reference_data_path, streamflow_param.test_data_path
    streamflow_param.test_name, streamflow_param.ref_name = streamflow_param.ref_name, streamflow_param.test_name
    streamflow_param.short_test_name, streamflow_param.short_ref_name = streamflow_param.short_ref_name, streamflow_param.short_test_name
+   streamflow_param.test_start_yr, streamflow_param.ref_start_yr = streamflow_param.ref_start_yr, streamflow_param.test_start_yr
+   streamflow_param.test_end_yr, streamflow_param.ref_end_yr = streamflow_param.ref_end_yr, streamflow_param.test_end_yr
 {%- endif %}
 params.append(streamflow_param)
 {%- endif %}
@@ -525,6 +537,8 @@ if {{ swap_test_ref }}:
    tc_param.test_data_path, tc_param.reference_data_path = tc_param.reference_data_path, tc_param.test_data_path
    tc_param.test_name, tc_param.ref_name = tc_param.ref_name, tc_param.test_name
    tc_param.short_test_name, tc_param.short_ref_name = tc_param.short_ref_name, tc_param.short_test_name
+   tc_param.test_start_yr, tc_param.ref_start_yr = tc_param.ref_start_yr, tc_param.test_start_yr
+   tc_param.test_end_yr, tc_param.ref_end_yr = tc_param.ref_end_yr, tc_param.test_end_yr
 {%- endif %}
 params.append(tc_param)
 {%- endif %}
