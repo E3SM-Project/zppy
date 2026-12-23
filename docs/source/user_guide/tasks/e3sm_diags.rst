@@ -480,15 +480,20 @@ such as ``--variables``, ``--seasons``, or ``--regions``.
 For sets that use climatology files, ``zppy`` keeps a directory of links for
 each case and year range, and the data paths in the command point to it:
 ``<output>/post/atm/<grid>/clim_links/<case>_<years>/``. In model-vs-model runs,
-the reference case has its own directory, named with ``ref_name``.
+the reference case has its own directory, ``<ref_name>_<ref_years>_ref/``, in the
+same place. ``<grid>`` is the grid of the test case, also for reference links.
 
 Land and diurnal cycle climatologies follow the same pattern, under
 ``post/lnd/<grid>/`` and in ``clim_<climo_diurnal_frequency>_links/``.
 
 The command works only while the original climatology files are still in place
-and readable. Data with the same case name, grid, and years are expected to be
-identical and share a directory. If a link is changed to point to a different
-file, the job log has a warning.
+and readable.
+
+Jobs with the same ``output``, grid, case name (or ``ref_name``), and years share
+a directory of links. If a later job uses different files for them, for example
+reference data from another location, it changes the links to point to its own
+files. This also changes what a job that is still running, or a command recorded
+earlier, reads. Only the log of the later job has a warning.
 
 Dependencies
 ------------

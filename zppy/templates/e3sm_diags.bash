@@ -48,14 +48,18 @@ cd ${workdir}
 
 # Links to the input climo files are kept after the run, one directory per case and
 # year range, so the paths recorded by e3sm_diags can be used to rerun a subset of
-# diagnostics. The same case and years are expected to be the same data.
+# diagnostics. Reference directories end in _ref, so test and reference data with
+# the same case and years stay separate.
 link_climo_file()
 {
   # Jobs may share these directories, so only touch a link that is missing or
   # points to another file. Check again on failure, in case another job just made it.
   climo_file=$1
   climo_link=$2/$(basename "$1")
-  [[ -e "${climo_file}" ]] || return 1
+  if [[ ! -e "${climo_file}" ]]; then
+    echo "ERROR: climo file not found: ${climo_file}"
+    return 1
+  fi
   [[ "${climo_link}" -ef "${climo_file}" ]] && return 0
   if [[ -e "${climo_link}" ]]; then
     echo "WARNING: ${climo_link} pointed to $(realpath "${climo_link}"), now to ${climo_file}"
@@ -72,6 +76,8 @@ create_links_climo()
   end_year=$5
   error_num=$6
   mkdir -p ${climo_dir_destination}
+  # Remove links left from an earlier run whose files are gone.
+  find ${climo_dir_destination} -maxdepth 1 -xtype l -delete
   # Glob covers both EAM monthly (${case}_VAR_*) and EAMxx monthly (${case}.{stream}_VAR_*).
   for f in ${climo_dir_source}/${nc_prefix}*_${begin_year}??_${end_year}??_climo.nc
   do
@@ -93,6 +99,8 @@ create_links_climo_diurnal()
   end_year=$5
   error_num=$6
   mkdir -p ${climo_diurnal_dir_destination}
+  # Remove links left from an earlier run whose files are gone.
+  find ${climo_diurnal_dir_destination} -maxdepth 1 -xtype l -delete
   for f in ${climo_diurnal_dir_source}/${nc_prefix}.*_*_${begin_year}??_${end_year}??_climo.nc
   do
     link_climo_file "${f}" "${climo_diurnal_dir_destination}"
@@ -112,7 +120,7 @@ create_links_climo ${climo_dir_source} ${climo_dir_primary_land} ${case} ${Y1} $
 {% if run_type == "model_vs_model" %}
 # Create local links to input climo files (ref model)
 climo_dir_source={{ reference_data_path }}/{{ '%dyr' % (ref_year2-ref_year1+1) }}
-climo_dir_ref_land={{ output }}/post/lnd/{{ grid }}/clim_links/{{ ref_name }}_${ref_Y1}-${ref_Y2}
+climo_dir_ref_land={{ output }}/post/lnd/{{ grid }}/clim_links/{{ ref_name }}_${ref_Y1}-${ref_Y2}_ref
 create_links_climo ${climo_dir_source} ${climo_dir_ref_land} {{ ref_name }} ${ref_Y1} ${ref_Y2} 2
 {%- endif %}
 {%- endif %}
@@ -125,7 +133,7 @@ create_links_climo ${climo_dir_source} ${climo_dir_primary} ${case} ${Y1} ${Y2} 
 {% if run_type == "model_vs_model" %}
 # Create local links to input climo files (ref model)
 climo_dir_source={{ reference_data_path }}/{{ '%dyr' % (ref_year2-ref_year1+1) }}
-climo_dir_ref={{ output }}/post/atm/{{ grid }}/clim_links/{{ ref_name }}_${ref_Y1}-${ref_Y2}
+climo_dir_ref={{ output }}/post/atm/{{ grid }}/clim_links/{{ ref_name }}_${ref_Y1}-${ref_Y2}_ref
 create_links_climo ${climo_dir_source} ${climo_dir_ref} {{ ref_name }} ${ref_Y1} ${ref_Y2} 4
 {%- endif %}
 {%- endif %}
@@ -139,7 +147,7 @@ create_links_climo_diurnal ${climo_diurnal_dir_source} ${climo_diurnal_dir_prima
 {% if run_type == "model_vs_model" %}
 # Create local links to input climo files (ref model)
 climo_diurnal_dir_source={{ reference_data_path_climo_diurnal }}/{{ '%dyr' % (ref_year2-ref_year1+1) }}
-climo_diurnal_dir_ref={{ output }}/post/atm/{{ grid }}/clim_{{ climo_diurnal_frequency }}_links/{{ ref_name }}_${ref_Y1}-${ref_Y2}
+climo_diurnal_dir_ref={{ output }}/post/atm/{{ grid }}/clim_{{ climo_diurnal_frequency }}_links/{{ ref_name }}_${ref_Y1}-${ref_Y2}_ref
 create_links_climo_diurnal ${climo_diurnal_dir_source} ${climo_diurnal_dir_ref} {{ ref_name }} ${ref_Y1} ${ref_Y2} 6
 {%- endif %}
 {%- endif %}

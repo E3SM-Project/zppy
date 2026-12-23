@@ -34,15 +34,15 @@ BASE_PARAMETERS: Dict[str, Any] = {
 ATM: str = "/path/to/output/post/atm/180x360_aave"
 LND: str = "/path/to/output/post/lnd/180x360_aave"
 TEST_LINKS: str = "${case}_${Y1}-${Y2}"
-REF_LINKS: str = "ref_case_${ref_Y1}-${ref_Y2}"
+REF_LINKS: str = "ref_case_${ref_Y1}-${ref_Y2}_ref"
 
 
-def render(run_type: str) -> str:
+def render(run_type: str, **parameters: Any) -> str:
     template_env = jinja2.Environment(
         loader=jinja2.FileSystemLoader(searchpath=TEMPLATE_DIR)
     )
     return template_env.get_template("e3sm_diags.bash").render(
-        **dict(BASE_PARAMETERS, run_type=run_type)
+        **{**BASE_PARAMETERS, "run_type": run_type, **parameters}
     )
 
 
@@ -68,6 +68,28 @@ def test_climo_links_are_outside_the_temporary_workdir(
     lines: List[str] = render(run_type).splitlines()
     for variable, directory in expected.items():
         assert f"{variable}={directory}" in lines
+
+
+def test_same_case_and_years_have_separate_test_and_ref_links() -> None:
+    script: str = render("model_vs_model", ref_name=BASE_PARAMETERS["case"])
+    names: List[str] = [*TEST_DIRS, *REF_DIRS]
+    # Expand the paths, since the years are in different bash variables.
+    assignments: List[str] = re.findall(
+        rf"^(?:(?:case|Y1|Y2|ref_Y1|ref_Y2)|(?:{'|'.join(names)}))=.*$",
+        script,
+        re.MULTILINE,
+    )
+    echo: str = "\n".join(f'echo "${name}"' for name in names)
+    result = subprocess.run(
+        ["bash", "-c", "\n".join(assignments) + "\n" + echo],
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+
+    directories: List[str] = result.stdout.splitlines()
+    assert f"{ATM}/clim_links/case_name_1985-2004" in directories
+    assert len(set(directories)) == len(names)
 
 
 def get_function(name: str) -> str:
@@ -97,6 +119,9 @@ def test_links_select_years_and_can_be_shared(
     wanted.touch()
     (source / file_name.format(years="200501_202412")).touch()
     links: Path = tmp_path / "output" / "links"
+    links.mkdir(parents=True)
+    # A link from an earlier run, to a file that has since been renamed.
+    (links / file_name.format(years="198501_200412_old")).symlink_to(source / "gone")
 
     functions: str = f"{get_function('link_climo_file')}\n{get_function(function)}"
     call: str = f"{function} {source} {links} case_name 1985 2004 1"
@@ -138,8 +163,14 @@ def test_missing_climo_files_are_an_error(tmp_path: Path) -> None:
     functions = functions.replace(BASE_PARAMETERS["scriptDir"], str(tmp_path))
     links: Path = tmp_path / "links"
     call: str = f"create_links_climo {source} {links} case_name 1985 2004 3"
-    result = subprocess.run(["bash", "-c", f"{functions}\n{call}"], cwd=tmp_path)
+    result = subprocess.run(
+        ["bash", "-c", f"{functions}\n{call}"],
+        capture_output=True,
+        cwd=tmp_path,
+        text=True,
+    )
 
     assert result.returncode == 3
+    assert f"ERROR: climo file not found: {source}/case_name" in result.stdout
     status: Path = tmp_path / f"{BASE_PARAMETERS['prefix']}.status"
     assert status.read_text() == "ERROR (3)\n"
