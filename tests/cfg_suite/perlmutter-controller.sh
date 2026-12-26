@@ -1,14 +1,14 @@
 #!/bin/bash
 # Run one command of the weekly cfg suite schedule on Perlmutter.
 #
-#   perlmutter-controller.sh /absolute/path/to/schedule.env [command]
+#   perlmutter-controller.sh /absolute/path/to/schedule.env [command [tag]]
 #
 # Without a command it makes one visit, which is what the scrontab does. The
-# others are: status, start, logs, install, remove.
+# others are: status, start, logs, preview, install, remove.
 set -euo pipefail
 
-if [[ $# -lt 1 || $# -gt 2 ]]; then
-    printf '%s\n' 'Usage: perlmutter-controller.sh /absolute/path/to/schedule.env [status|start|logs|install|remove]' >&2
+if [[ $# -lt 1 || $# -gt 3 ]]; then
+    printf '%s\n' 'Usage: perlmutter-controller.sh /absolute/path/to/schedule.env [status|start|logs|preview [tag]|install|remove]' >&2
     exit 2
 fi
 CONTROLLER_CONFIG="$(realpath "$1")"
@@ -41,4 +41,4 @@ conda activate "$CONTROLLER_ENV"
 set -u
 
 cd "$REPO_ROOT/zppy"
-exec python -m tests.cfg_suite.schedule "${2:-advance}"
+exec python -m tests.cfg_suite.schedule "${2:-advance}" ${3:+"$3"}

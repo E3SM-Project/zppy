@@ -621,6 +621,17 @@ ready by Monday morning.
 uninstalls the schedule without touching running jobs or results. Run
 ``install`` again after changing ``perlmutter-controller.sh`` or the account.
 
+Runs that fail or have image differences can be posted to zppy's
+`Main Branch Complete Run Reports (NERSC)
+<https://github.com/E3SM-Project/zppy/discussions>`_ discussions; a clean run is
+not posted. Log in with ``gh auth login``, set ``GH_COMMAND`` to the full path of
+``gh`` and ``POST_REPORTS`` to ``true``. Posts appear under that login's name. To
+see a post without sending it:
+
+.. code-block:: bash
+
+    ~/zppy-schedule/perlmutter-controller.sh ~/zppy-schedule/schedule.env preview <tag>
+
 To advance a run by hand in the same way, without a schedule, pass
 ``--no-wait``. It never waits for SLURM; repeat it with ``--tag`` to continue
 from the first unfinished stage:

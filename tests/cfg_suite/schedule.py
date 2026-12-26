@@ -8,7 +8,7 @@ job may have, so it is a batch job of its own.
 
 Run it through ``perlmutter-controller.sh``, which supplies the settings::
 
-    perlmutter-controller.sh /path/to/schedule.env [status|start|logs|install|remove]
+    perlmutter-controller.sh /path/to/schedule.env [status|start|logs|preview|install|remove]
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, Iterator, List, Mapping, Sequence
 from zoneinfo import ZoneInfo
 
-from tests.cfg_suite import automation, scrontab
+from tests.cfg_suite import automation, discussion, scrontab
 from tests.cfg_suite.commands import CommandError, run_command
 from tests.cfg_suite.layout import (
     RunLayout,
@@ -73,6 +73,10 @@ class Settings:
     start_hour: int = 18
     keep_envs: int = 2
     group: str = "e3sm"
+    post_reports: bool = False
+    discussion_category: str = ""
+    discussion_repository: str = ""
+    gh: str = "gh"
 
     @classmethod
     def from_environment(cls, environ: Mapping[str, str]) -> Settings:
@@ -107,7 +111,17 @@ class Settings:
             start_hour=int(environ.get("START_HOUR") or cls.start_hour),
             keep_envs=int(environ.get("KEEP_ENVS") or cls.keep_envs),
             group=environ.get("RESULTS_GROUP") or cls.group,
+            post_reports=environ.get("POST_REPORTS", "").lower() == "true",
+            discussion_category=environ.get("DISCUSSION_CATEGORY_ID", ""),
+            discussion_repository=environ.get("DISCUSSION_REPOSITORY_ID", ""),
+            gh=environ.get("GH_COMMAND") or cls.gh,
         )
+        if settings.post_reports and not (
+            settings.discussion_category and settings.discussion_repository
+        ):
+            raise ValueError(
+                "POST_REPORTS needs DISCUSSION_CATEGORY_ID and DISCUSSION_REPOSITORY_ID"
+            )
         if settings.start_day not in WEEKDAYS:
             raise ValueError(f"START_DAY must be one of {', '.join(WEEKDAYS)}")
         if not 0 <= settings.start_hour <= 23:
@@ -145,8 +159,9 @@ def advance(settings: Settings, now: datetime) -> None:
     state = _read_state(settings)
     if state.get("current"):
         _advance_current(settings, state, now)
-        if state.get("current"):
-            return
+    _post_reports(settings, state)
+    if state.get("current"):
+        return
     slot: datetime = latest_slot(settings, now)
     if state.get("last_slot") == slot.isoformat():
         return
@@ -196,8 +211,9 @@ def _advance_current(settings: Settings, state: Dict[str, Any], now: datetime) -
             cancel_job(current["setup_job_id"])
         # Look again: the setup may have finished since the first look.
         if not _setup_is_complete(settings, tag):
-            _finish(settings, state, "setup_failed", now)
-            if current["attempt"] < SETUP_ATTEMPTS:
+            retry: bool = current["attempt"] < SETUP_ATTEMPTS
+            _finish(settings, state, "setup_failed", now, post=not retry)
+            if retry:
                 logger.warning("The setup of %s failed; trying once more", tag)
                 start_run(settings, state, now, attempt=current["attempt"] + 1)
             return
@@ -214,12 +230,19 @@ def _advance_current(settings: Settings, state: Dict[str, Any], now: datetime) -
 
 
 def _finish(
-    settings: Settings, state: Dict[str, Any], result: str, now: datetime
+    settings: Settings,
+    state: Dict[str, Any],
+    result: str,
+    now: datetime,
+    post: bool = True,
 ) -> None:
     """Record a run's result, share its files, and drop old environments."""
     tag: str = state["current"]["tag"]
     history: List[Dict[str, Any]] = state.setdefault("history", [])
-    history.append({"tag": tag, "result": result, "finished_at": now.isoformat()})
+    entry = {"tag": tag, "result": result, "finished_at": now.isoformat()}
+    if post and settings.post_reports and discussion.needs_attention(result):
+        entry["post"] = "pending"
+    history.append(entry)
     state["current"] = None
     _write_state(settings, state)
     logger.info("Run %s finished: %s", tag, result)
@@ -230,6 +253,54 @@ def _finish(
         _try(["chgrp", "-R", settings.group, root])
         _try(["chmod", "-R", "g+rwX", root])
     _remove_old_environments(settings, state)
+
+
+def _post_reports(settings: Settings, state: Dict[str, Any]) -> None:
+    """Post finished runs that need attention, retrying any that failed before."""
+    if not settings.post_reports:
+        return
+    for entry in state.get("history", []):
+        if entry.get("post") != "pending":
+            continue
+        try:
+            entry["post"] = discussion.publish(
+                _compose(settings, entry),
+                settings.discussion_repository,
+                settings.discussion_category,
+                settings.gh,
+            )
+        except discussion.PostError as error:
+            logger.error("Could not post run %s: %s", entry["tag"], error)
+            continue
+        logger.info("Run %s is posted at %s", entry["tag"], entry["post"])
+        _write_state(settings, state)
+
+
+def _compose(settings: Settings, entry: Dict[str, Any]) -> discussion.Post:
+    return discussion.compose(
+        settings.layout(entry["tag"]),
+        entry["tag"],
+        entry["result"],
+    )
+
+
+def preview(settings: Settings, tag: str) -> str:
+    """Return the post for a run, by default the last finished one, unsent."""
+    history = _read_state(settings).get("history") or []
+    if not tag:
+        if not history:
+            return "No run has finished yet; name one with its tag."
+        entry = history[-1]
+    else:
+        status = _run_status(settings, tag)
+        if not status:
+            return f"No run {tag} was found."
+        entry = {"tag": tag, "result": str(status.get("stage"))}
+    post = _compose(settings, entry)
+    note: str = (
+        "" if discussion.needs_attention(entry["result"]) else "(would not be posted)\n"
+    )
+    return f"{note}Title: {post.title}\n\n{post.body}"
 
 
 def _remove_old_environments(settings: Settings, state: Dict[str, Any]) -> None:
@@ -315,6 +386,8 @@ def describe(settings: Settings, now: datetime) -> str:
     for entry in history[-5:][::-1]:
         root = settings.layout(entry["tag"]).root
         lines.append(f"  {entry['tag']}  {entry['result']}  {root}")
+        if entry.get("post"):
+            lines.append(f"    Post: {entry['post']}")
 
     if scrontab.is_installed():
         following = latest_slot(settings, now) + timedelta(days=7)
@@ -373,8 +446,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         "command",
         nargs="?",
         default="advance",
-        choices=("advance", "status", "start", "logs", "install", "remove"),
+        choices=("advance", "status", "start", "logs", "preview", "install", "remove"),
     )
+    parser.add_argument("tag", nargs="?", default="", help="Run to preview.")
     args = parser.parse_args(argv)
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)-7s %(message)s"
@@ -387,6 +461,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "status":
         print(describe(settings, now))
+    elif args.command == "preview":
+        print(preview(settings, args.tag))
     elif args.command == "logs":
         path = os.path.join(settings.log_dir, scrontab.LOG_NAME)
         subprocess.run(["tail", "-n", "100", path], check=False)

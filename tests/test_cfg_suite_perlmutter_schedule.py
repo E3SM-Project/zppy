@@ -285,7 +285,7 @@ def test_the_settings_template_has_every_setting() -> None:
         if "=" in line and not line.startswith("#")
     }
     names.update(START_DAY="Fri", START_HOUR="18", KEEP_ENVS="2")
-    schedule.Settings.from_environment(names)
+    assert not schedule.Settings.from_environment(names).post_reports
 
 
 def test_the_setup_command_is_accepted_by_the_cli() -> None:
