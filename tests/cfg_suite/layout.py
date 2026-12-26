@@ -367,9 +367,15 @@ def read_json_object(path: str) -> Dict[str, Any]:
 
 
 def write_json(path: str, data: Any) -> str:
-    """Write sorted, indented JSON, creating the directory if needed."""
+    """Write sorted, indented JSON, creating the directory if needed.
+
+    The file is replaced in one step, so a run killed while writing its status
+    keeps the previous one.
+    """
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    with open(path, "w", encoding="utf-8") as stream:
+    partial: str = f"{path}.partial"
+    with open(partial, "w", encoding="utf-8") as stream:
         json.dump(data, stream, indent=2, sort_keys=True, default=str)
         stream.write("\n")
+    os.replace(partial, path)
     return path

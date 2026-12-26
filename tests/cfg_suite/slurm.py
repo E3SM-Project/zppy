@@ -150,6 +150,25 @@ def cancel_job(job_id: str) -> None:
         logger.warning("Could not cancel job %s: %s", job_id, error)
 
 
+def poll_job(job_id: str) -> JobOutcome | None:
+    """Check one job once, returning its outcome or None if it is not finished."""
+    queue_state: str = run_command(
+        ["squeue", "-h", "-j", job_id, "-o", "%T"], check=False
+    )
+    if queue_state:
+        logger.info("Job %s state: %s", job_id, queue_state.splitlines()[0])
+        return None
+    status = job_status(job_id)
+    if status is None:
+        logger.info("Job %s left the queue; awaiting accounting data", job_id)
+        return None
+    state, exit_code = status
+    if not is_terminal_state(state):
+        return None
+    logger.info("Job %s finished: %s (ExitCode %s)", job_id, state, exit_code)
+    return JobOutcome(job_id=job_id, state=state, exit_code=exit_code)
+
+
 def wait_for_job(
     job_id: str,
     *,
@@ -165,34 +184,51 @@ def wait_for_job(
     """
     elapsed: int = 0
     while elapsed < max_wait:
-        queue_state: str = run_command(
-            ["squeue", "-h", "-j", job_id, "-o", "%T"], check=False
+        outcome = poll_job(job_id)
+        if outcome is not None:
+            return outcome
+        logger.info(
+            "Waiting for job %s (elapsed %ss / max %ss)", job_id, elapsed, max_wait
         )
-        if queue_state:
-            logger.info(
-                "Job %s state: %s (elapsed %ss / max %ss)",
-                job_id,
-                queue_state.splitlines()[0],
-                elapsed,
-                max_wait,
-            )
-        else:
-            status = job_status(job_id)
-            if status is not None:
-                state, exit_code = status
-                if is_terminal_state(state):
-                    logger.info(
-                        "Job %s finished: %s (ExitCode %s)", job_id, state, exit_code
-                    )
-                    return JobOutcome(job_id=job_id, state=state, exit_code=exit_code)
-            else:
-                logger.info("Job %s left the queue; awaiting accounting data", job_id)
-
         sleep(check_interval)
         elapsed += check_interval
 
     logger.error("Timed out waiting for job %s", job_id)
     return JobOutcome(job_id=job_id, state="TIMEOUT", exit_code="N/A")
+
+
+def poll_user_jobs(
+    user: str, *, job_ids: Set[str], cancelled: Set[str]
+) -> Dict[str, str]:
+    """Check this run's jobs once, returning those still queued and their reasons.
+
+    Jobs whose dependency can never be satisfied are cancelled and their IDs
+    added to ``cancelled``.
+
+    Raises
+    ------
+    CommandError
+        If the queue cannot be read.
+    """
+    remaining: Dict[str, str] = {
+        job_id: reason
+        for job_id, reason in queued_jobs(user).items()
+        if job_id in job_ids
+    }
+    blocked: List[str] = [
+        job_id
+        for job_id, reason in remaining.items()
+        if reason == DEPENDENCY_NEVER_SATISFIED
+    ]
+    if blocked:
+        logger.error(
+            "%s run job(s) have unsatisfiable dependencies; cancelling",
+            len(blocked),
+        )
+        for job_id in blocked:
+            cancel_job(job_id)
+            cancelled.add(job_id)
+    return remaining
 
 
 def wait_for_user_jobs(
@@ -227,11 +263,14 @@ def wait_for_user_jobs(
     unsatisfiable dependency are added to it, so a caller can report them.
     """
     elapsed: int = 0
-    cancelled_dependency_job: bool = False
+    cancelled_jobs: Set[str] = set() if cancelled is None else cancelled
+    cancelled_before: int = len(cancelled_jobs)
     failed_polls: int = 0
     while elapsed < max_wait:
         try:
-            queued: Dict[str, str] = queued_jobs(user)
+            remaining: Dict[str, str] = poll_user_jobs(
+                user, job_ids=job_ids, cancelled=cancelled_jobs
+            )
         except CommandError as error:
             # Not an empty queue: validating now could sweep jobs still running.
             failed_polls += 1
@@ -247,30 +286,13 @@ def wait_for_user_jobs(
             elapsed += check_interval
             continue
         failed_polls = 0
-        remaining: Dict[str, str] = {
-            job_id: reason for job_id, reason in queued.items() if job_id in job_ids
-        }
         if not remaining:
             logger.info("Queue drained after %ss", elapsed)
             return (
-                "dependency_never_satisfied" if cancelled_dependency_job else "drained"
+                "dependency_never_satisfied"
+                if len(cancelled_jobs) > cancelled_before
+                else "drained"
             )
-
-        blocked: List[str] = [
-            job_id
-            for job_id, reason in remaining.items()
-            if reason == DEPENDENCY_NEVER_SATISFIED
-        ]
-        if blocked:
-            logger.error(
-                "%s run job(s) have unsatisfiable dependencies; cancelling",
-                len(blocked),
-            )
-            for job_id in blocked:
-                cancel_job(job_id)
-                if cancelled is not None:
-                    cancelled.add(job_id)
-            cancelled_dependency_job = True
 
         logger.info(
             "Run jobs remaining: %s (elapsed %ss / max %ss)",

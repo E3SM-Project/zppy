@@ -15,6 +15,7 @@ import html
 import logging
 import os
 from collections import OrderedDict
+from datetime import datetime
 from typing import Any, Dict, List, Sequence
 
 from tests.cfg_suite.layout import RunLayout, read_json_object, write_json
@@ -69,6 +70,9 @@ def render_report(status: Dict[str, Any], layout: RunLayout) -> Dict[str, Any]:
         "baseline": _mapping(status.get("baseline")),
         "baseline_by_cfg_task": _mapping(status.get("baseline_by_cfg_task")),
         "error": status.get("error"),
+        "failed_during": status.get("failed_during", ""),
+        "stage_times": _mapping(status.get("stage_times")),
+        "setup_seconds": _mapping(status.get("setup_seconds")),
         "cancelled_jobs": _sequence(status.get("cancelled_jobs")),
         "cfgs": list(status.get("cfgs") or []),
         "tasks": list(status.get("tasks") or []),
@@ -164,6 +168,7 @@ def render_markdown(report: Dict[str, Any]) -> str:
         lines.extend(["> " + str(report["error"]), ""])
 
     lines.extend(_cancelled_jobs_section(report))
+    lines.extend(_timing_section(report))
 
     lines.extend(_repos_section(report))
     lines.extend(_baseline_selection_section(report))
@@ -186,6 +191,41 @@ def render_markdown(report: Dict[str, Any]) -> str:
         ]
     )
     return "\n".join(lines)
+
+
+def _timing_section(report: Dict[str, Any]) -> List[str]:
+    """Show how long each stage took, queue waits included, and the setup steps."""
+    rows: List[str] = []
+    setup: Dict[str, Any] = _mapping(report.get("setup_seconds"))
+    for stage, value in sorted(
+        _mapping(report.get("stage_times")).items(),
+        key=lambda item: str(_mapping(item[1]).get("started_at") or ""),
+    ):
+        entry = _mapping(value)
+        try:
+            started = datetime.fromisoformat(str(entry["started_at"]))
+            finished = datetime.fromisoformat(str(entry["finished_at"]))
+        except (KeyError, ValueError):
+            continue
+        seconds: float = (finished - started).total_seconds()
+        rows.append(f"| {stage} | {_duration(seconds)} |")
+        if stage == "prepare":
+            rows.extend(
+                f"| &nbsp;&nbsp;{step} | {_duration(float(taken))} |"
+                for step, taken in sorted(setup.items())
+            )
+    if not rows:
+        return []
+    return ["## Timing", "", "| Stage | Time |", "| --- | --- |", *rows, ""]
+
+
+def _duration(seconds: float) -> str:
+    if seconds < 60:
+        return f"{seconds:.0f} s"
+    minutes: int = round(seconds / 60)
+    if minutes < 60:
+        return f"{minutes} min"
+    return f"{minutes // 60} h {minutes % 60} min"
 
 
 def _baseline_line(

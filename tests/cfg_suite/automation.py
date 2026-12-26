@@ -13,6 +13,10 @@ On Chrysalis::
 Every stage writes ``status.json`` under the run directory, so an interrupted
 run can be resumed with ``--start-stage`` and a crashed one still produces a
 report.
+
+With ``--no-wait`` the command never waits for SLURM: it does what can be done
+now, saves its progress and exits. Repeating it with ``--tag`` advances the run,
+which is how a schedule of short jobs drives one.
 """
 
 from __future__ import annotations
@@ -27,10 +31,12 @@ import re
 import resource
 import shlex
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
-from typing import Any, Callable, Dict, List, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Sequence, Set, Tuple
 
 from tests.cfg_suite import changes as changes_module
 from tests.cfg_suite import envdiff
@@ -82,7 +88,13 @@ from tests.cfg_suite.params import (
     resolve_machine,
     runs_in_unified,
 )
-from tests.cfg_suite.slurm import queued_job_ids, wait_for_user_jobs
+from tests.cfg_suite.slurm import (
+    JobOutcome,
+    poll_job,
+    poll_user_jobs,
+    queued_job_ids,
+    wait_for_user_jobs,
+)
 from tests.cfg_suite.worktrees import Checkout, create_checkout, remove_checkouts
 from tests.integration.weekly_cfgs import (
     PLOTTING_TASKS,
@@ -130,6 +142,10 @@ class StageError(RuntimeError):
     def __init__(self, stage: str, message: str) -> None:
         self.stage: str = stage
         super().__init__(message)
+
+
+class StillWaiting(Exception):
+    """With ``--no-wait``: this stage's jobs have not finished yet."""
 
 
 @dataclass
@@ -309,7 +325,9 @@ def _start_run(args: argparse.Namespace) -> _Run:
         name: os.path.expanduser(path) for name, path in args.repo_paths.items()
     }
     _stages_to_run(args.start_stage, args.stop_after)
-    tag: str = args.tag or _default_tag(args.label)
+    if args.tag and args.new_tag:
+        raise ValueError("--tag resumes a run and --new-tag names a new one; use one")
+    tag: str = args.tag or args.new_tag or _default_tag(args.label)
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", tag):
         raise ValueError(f"Invalid run tag {tag!r}")
     root: str = shared_root(machine.cfg_suffix, args.shared_root)
@@ -342,6 +360,10 @@ def _start_run(args: argparse.Namespace) -> _Run:
             ) from error
 
     status: Dict[str, object] = read_json_object(layout.status)
+    if args.no_wait and args.tag and args.start_stage == "prepare":
+        args.continuing = True
+        args.start_stage = _next_stage(status, tag)
+        _stages_to_run(args.start_stage, args.stop_after)
     manifest: Dict[str, object] = read_json_object(layout.manifest)
     created_at: str = str(
         status.get("created_at")
@@ -427,6 +449,92 @@ def _start_run(args: argparse.Namespace) -> _Run:
     return run
 
 
+def _is_finished(status: Dict[str, object]) -> bool:
+    """Whether a run has passed or failed, so there is nothing left to advance."""
+    return str(status.get("stage")) in (*FAILURE_STAGES, "passed")
+
+
+def _next_stage(status: Dict[str, object], tag: str) -> str:
+    """Return the first stage a run has not completed, for ``--no-wait``.
+
+    Raises
+    ------
+    ValueError
+        If ``prepare`` did not complete: its worktrees and environments cannot
+        be completed in place.
+    """
+    completed: List[str] = _string_list(status.get("completed_stages"))
+    for stage in STAGES[:-1]:
+        if stage in completed:
+            continue
+        if stage == "prepare" and not _is_finished(status):
+            raise ValueError(f"Run {tag!r} did not complete prepare; start a new run.")
+        return stage
+    return "report"
+
+
+def _forget_stages(status: Dict[str, object], stages: Sequence[str]) -> None:
+    """Drop what an earlier attempt recorded for stages about to be run again."""
+    for key in ("submissions", "stage_times"):
+        recorded = _mapping(status.get(key))
+        status[key] = {
+            name: entry for name, entry in recorded.items() if name not in stages
+        }
+    status["completed_stages"] = [
+        name
+        for name in _string_list(status.get("completed_stages"))
+        if name not in stages
+    ]
+
+
+def _now() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _record_stage_time(run: _Run, stage: str, event: str) -> None:
+    """Record when a stage started or finished, keeping the first start."""
+    times = run.status.setdefault("stage_times", {})
+    assert isinstance(times, dict)
+    entry = times.setdefault(stage, {})
+    if event == "started_at":
+        entry.setdefault(event, _now())
+    else:
+        entry[event] = _now()
+
+
+def _record_submission(run: _Run, stage: str, job_ids: Set[str]) -> None:
+    """Record a stage's jobs at once, so a later visit does not resubmit them."""
+    submissions = run.status.setdefault("submissions", {})
+    assert isinstance(submissions, dict)
+    submissions[stage] = {"submitted_at": _now(), "job_ids": sorted(job_ids)}
+    run.write_status()
+
+
+def _submission(run: _Run, stage: str) -> Dict[str, object]:
+    return _mapping(_mapping(run.status.get("submissions")).get(stage))
+
+
+def _keep_waiting(run: _Run, stage: str, max_wait: int, waiting_for: str) -> None:
+    """End this visit, or the run if its jobs have outlived ``max_wait``.
+
+    The limit counts from the submission, not from this visit.
+    """
+    submitted_at = datetime.fromisoformat(
+        str(_submission(run, stage).get("submitted_at"))
+    )
+    waited: float = (datetime.now().astimezone() - submitted_at).total_seconds()
+    if waited >= max_wait:
+        raise StageError("timed_out", _timeout_message(stage, max_wait))
+    raise StillWaiting(
+        f"{stage}: waiting for {waiting_for} "
+        f"({waited / 3600:.1f} of at most {max_wait / 3600:.1f} hours)"
+    )
+
+
+def _timeout_message(stage: str, max_wait: int) -> str:
+    return f"The {stage} stage's jobs did not finish within {max_wait} seconds."
+
+
 def _reject_changed_selections(
     args: argparse.Namespace,
     status: Dict[str, object],
@@ -510,12 +618,19 @@ def _recorded_checkouts(run: _Run) -> List[Checkout]:
 def run_cfg_suite(run: _Run) -> int:
     """Drive every requested stage, always leaving a status file behind."""
     status = run.status
+    continuing: bool = bool(getattr(run.args, "continuing", False))
+    if continuing and _is_finished(status):
+        logger.info("Run %s has already finished: %s", run.tag, status["stage"])
+        return 1 if status["stage"] in FAILURE_STAGES else 0
     stages: List[str] = _stages_to_run(run.args.start_stage, run.args.stop_after)
+    if not continuing:
+        _forget_stages(status, stages)
     if "prepare" not in stages:
         run.environments = _environments_from_status(run)
 
     # An error from an earlier attempt must not survive a resume that passes.
     status.pop("error", None)
+    status.pop("failed_during", None)
     # Written before any stage runs, so a run that dies early -- a bad option, a
     # kill during a long solve -- still has a status.json: --tag can resume it,
     # and it gets a report.
@@ -529,17 +644,34 @@ def run_cfg_suite(run: _Run) -> int:
                 continue  # Always rendered below, whatever happened.
             logger.info("=== Stage: %s ===", current)
             status["stage"] = current
-            _STAGE_FUNCTIONS[current](run)
+            _record_stage_time(run, current, "started_at")
             run.write_status()
+            _STAGE_FUNCTIONS[current](run)
+            _record_stage_time(run, current, "finished_at")
+            status["completed_stages"] = [
+                *_string_list(status.get("completed_stages")),
+                current,
+            ]
+            run.write_status()
+    except StillWaiting as waiting:
+        logger.info("%s", waiting)
+        status["waiting_for"] = str(waiting)
+        run.write_status()
+        return 0
     except StageError as error:
         logger.error("%s", error)
+        _record_stage_time(run, current, "finished_at")
+        status["failed_during"] = current
         status["stage"] = error.stage
         status["error"] = str(error)
     except (CommandError, OSError, ValueError) as error:
         logger.error("Stage %s failed: %s", current, error)
+        _record_stage_time(run, current, "finished_at")
+        status["failed_during"] = current
         status["stage"] = _FAILURE_FOR_STAGE.get(current, "validation_failed")
         status["error"] = str(error)
 
+    status.pop("waiting_for", None)
     # Always render a report, even from a partial run: an unexplained failure is
     # the case where a maintainer most needs one.
     try:
@@ -631,12 +763,13 @@ def _stage_prepare(run: _Run) -> None:
                 )
             environment_file = repo_baseline.environment_file(spec.name)
 
-        checkout: Checkout = create_checkout(
-            spec.name,
-            _repo_path(run.args, spec),
-            run.args.branches.get(spec.name, spec.default_branch),
-            run.worktree_root,
-        )
+        with _timed(run, f"{spec.name} checkout"):
+            checkout: Checkout = create_checkout(
+                spec.name,
+                _repo_path(run.args, spec),
+                run.args.branches.get(spec.name, spec.default_branch),
+                run.worktree_root,
+            )
         run.checkouts.append(checkout)
         to_build.append((spec, checkout, environment_file))
 
@@ -657,13 +790,26 @@ def _stage_prepare(run: _Run) -> None:
     run.status["repos"] = repos
 
     _apply_dependency_pins(run, repos)
-    _run_unit_tests(run)
+    with _timed(run, "unit tests"):
+        _run_unit_tests(run)
     for name, environment in sorted(run.environments.items()):
         provenance.export_environment_file(
             environment, run.layout.environment_file(name)
         )
     _write_env_descriptions(run)
     _write_manifest(run)
+
+
+@contextmanager
+def _timed(run: _Run, step: str) -> Iterator[None]:
+    """Record how long one part of the setup took, in seconds."""
+    started: float = time.monotonic()
+    try:
+        yield
+    finally:
+        times = run.status.setdefault("setup_seconds", {})
+        assert isinstance(times, dict)
+        times[step] = round(time.monotonic() - started, 1)
 
 
 def _build_environments(
@@ -680,6 +826,10 @@ def _build_environments(
 
     def build(item: Tuple[RepoSpec, Checkout, str]) -> Environment:
         spec, checkout, environment_file = item
+        with _timed(run, f"{spec.name} environment"):
+            return _build(spec, checkout, environment_file)
+
+    def _build(spec: RepoSpec, checkout: Checkout, environment_file: str):
         return create_environment(
             spec,
             checkout,
@@ -1103,8 +1253,9 @@ def _stage_submit(run: _Run) -> None:
     """Submit every cfg, then wait for the queue to drain."""
     # A fresh submission supersedes any cancellations a previous attempt with
     # this tag recorded.
-    run.status["cancelled_jobs"] = []
-    _submit_cfgs(run, run.cfgs, run.args.max_wait_submit)
+    if not _submission(run, "submit"):
+        run.status["cancelled_jobs"] = []
+    _submit_cfgs(run, "submit", run.cfgs, run.args.max_wait_submit)
 
 
 def _stage_bundles(run: _Run) -> None:
@@ -1113,7 +1264,7 @@ def _stage_bundles(run: _Run) -> None:
     if not bundle_cfgs:
         logger.info("No bundles cfgs selected; skipping the second bundles pass")
         return
-    _submit_cfgs(run, bundle_cfgs, run.args.max_wait_bundles)
+    _submit_cfgs(run, "bundles", bundle_cfgs, run.args.max_wait_bundles)
 
 
 def _clear_stale_status_files(run: _Run, cfgs: Sequence[str]) -> int:
@@ -1173,8 +1324,15 @@ def _clear_stale_status_files(run: _Run, cfgs: Sequence[str]) -> int:
     return cleared
 
 
-def _submit_cfgs(run: _Run, cfgs: Sequence[str], max_wait: int) -> None:
-    """Submit cfgs with the zppy under test, then wait for the queue to drain."""
+def _submit_cfgs(run: _Run, stage: str, cfgs: Sequence[str], max_wait: int) -> None:
+    """Submit cfgs with the zppy under test, then wait for the queue to drain.
+
+    With ``--no-wait``, a later visit finds the submission recorded and only
+    checks on it.
+    """
+    if run.args.no_wait and _submission(run, stage):
+        _check_jobs(run, stage, cfgs, max_wait)
+        return
     _clear_stale_status_files(run, cfgs)
     worktree: str = run.zppy_worktree
     zppy_env: Environment = run.environment("zppy")
@@ -1189,15 +1347,18 @@ def _submit_cfgs(run: _Run, cfgs: Sequence[str], max_wait: int) -> None:
         logger.info("Submitting %s", cfg_path)
         run_command(zppy_env.run_args(["zppy", "-c", cfg_path]), cwd=worktree)
 
+    _record_submission(run, stage, _unfinished_job_ids(run, cfgs))
+    if run.args.no_wait:
+        _check_jobs(run, stage, cfgs, max_wait)
+        return
     _wait(run, max_wait, cfgs)
 
 
-def _wait(run: _Run, max_wait: int, cfgs: Sequence[str] | None = None) -> None:
-    """Wait for the queue to drain, mapping the outcome onto a terminal stage."""
+def _unfinished_job_ids(run: _Run, cfgs: Sequence[str]) -> Set[str]:
+    """Return the job IDs that the cfgs' status files say are not finished."""
     job_ids: Set[str] = set()
-    selected_cfgs: Sequence[str] = cfgs if cfgs is not None else run.cfgs
-    tasks_by_cfg: Dict[str, Set[str]] = _tasks_by_cfg(run, selected_cfgs)
-    for cfg in selected_cfgs:
+    tasks_by_cfg: Dict[str, Set[str]] = _tasks_by_cfg(run, cfgs)
+    for cfg in cfgs:
         for status_file in glob.glob(
             os.path.join(run.layout.status_dir(cfg), "*status")
         ):
@@ -1211,7 +1372,62 @@ def _wait(run: _Run, max_wait: int, cfgs: Sequence[str] | None = None) -> None:
                 continue
             if len(fields) > 1 and fields[0] in ("WAITING", "RUNNING"):
                 job_ids.add(fields[1])
+    return job_ids
 
+
+def _record_cancelled(run: _Run, cfgs: Sequence[str], cancelled: Set[str]) -> None:
+    """Record jobs cancelled for an unsatisfiable dependency.
+
+    Not a reason to stop: whatever did finish is still worth validating, and the
+    status sweep reports what did not. The cancellation is recorded so
+    validation fails and the report says why.
+    """
+    recorded = run.status.get("cancelled_jobs")
+    run.status["cancelled_jobs"] = [
+        *(recorded if isinstance(recorded, list) else []),
+        {
+            "stage": str(run.status.get("stage") or ""),
+            "cfgs": list(cfgs),
+            "job_ids": sorted(cancelled),
+        },
+    ]
+    run.write_status()
+    logger.warning(
+        "%s job(s) had an unsatisfiable dependency and were cancelled (%s). "
+        "Continuing so validation can report what did finish.",
+        len(cancelled),
+        ", ".join(sorted(cancelled)) or "IDs unknown",
+    )
+
+
+def _check_jobs(run: _Run, stage: str, cfgs: Sequence[str], max_wait: int) -> None:
+    """Check a submitted stage once, for ``--no-wait``.
+
+    Raises
+    ------
+    StillWaiting
+        If any of its jobs is still queued or running.
+    """
+    cancelled: Set[str] = set()
+    try:
+        remaining = poll_user_jobs(
+            run.username, job_ids=_unfinished_job_ids(run, cfgs), cancelled=cancelled
+        )
+    except CommandError as error:
+        # Not an empty queue; the next visit asks again.
+        logger.warning("Could not read the queue: %s", error)
+        _keep_waiting(run, stage, max_wait, "the queue to be readable")
+        return
+    if cancelled:
+        _record_cancelled(run, cfgs, cancelled)
+    if remaining:
+        _keep_waiting(run, stage, max_wait, f"{len(remaining)} job(s)")
+
+
+def _wait(run: _Run, max_wait: int, cfgs: Sequence[str] | None = None) -> None:
+    """Wait for the queue to drain, mapping the outcome onto a terminal stage."""
+    selected_cfgs: Sequence[str] = cfgs if cfgs is not None else run.cfgs
+    job_ids: Set[str] = _unfinished_job_ids(run, selected_cfgs)
     cancelled: Set[str] = set()
     outcome: str = wait_for_user_jobs(
         run.username,
@@ -1221,35 +1437,21 @@ def _wait(run: _Run, max_wait: int, cfgs: Sequence[str] | None = None) -> None:
         cancelled=cancelled,
     )
     if outcome == "dependency_never_satisfied":
-        # Not a reason to stop: whatever did finish is still worth validating,
-        # and the status sweep reports what did not. The cancellation is
-        # recorded so validation fails and the report says why.
-        entry: Dict[str, object] = {
-            "stage": str(run.status.get("stage") or ""),
-            "cfgs": list(selected_cfgs),
-            "job_ids": sorted(cancelled),
-        }
-        recorded = run.status.get("cancelled_jobs")
-        cancelled_jobs: List[object] = (
-            list(recorded) if isinstance(recorded, list) else []
-        )
-        cancelled_jobs.append(entry)
-        run.status["cancelled_jobs"] = cancelled_jobs
-        run.write_status()
-        logger.warning(
-            "%s job(s) had an unsatisfiable dependency and were cancelled (%s). "
-            "Continuing so validation can report what did finish.",
-            len(cancelled),
-            ", ".join(sorted(cancelled)) or "IDs unknown",
-        )
+        _record_cancelled(run, selected_cfgs, cancelled)
         return
     if outcome == "timed_out":
-        raise StageError("timed_out", f"Jobs did not finish within {max_wait} seconds.")
+        raise StageError(
+            "timed_out", _timeout_message(str(run.status.get("stage")), max_wait)
+        )
 
 
 def _stage_validate(run: _Run) -> None:
     """Sweep status files, run the integration tests, and check the images."""
     status = run.status
+    if run.args.no_wait and _submission(run, "validate"):
+        # An earlier visit did the rest and submitted the image checker.
+        _finish_validation(run, _check_image_checker(run))
+        return
     layout = run.layout
     worktree: str = run.zppy_worktree
     zppy_env: Environment = run.environment("zppy")
@@ -1293,7 +1495,22 @@ def _stage_validate(run: _Run) -> None:
     for skipped in skipped_tests:
         logger.info("Skipping %s: %s", skipped["path"], skipped["reason"])
 
-    if plotting_selected:
+    if plotting_selected and run.args.no_wait:
+        image_result = validate.submit_image_checker(
+            worktree,
+            layout.root,
+            run.tag,
+            run.machine,
+            zppy_env.name,
+            run.args.conda_profile,
+            account=run.args.account,
+            environment=zppy_env,
+        )
+        if image_result.job_id:
+            status["image_check"] = asdict(image_result)
+            _record_submission(run, "validate", {image_result.job_id})
+            image_result = _check_image_checker(run)
+    elif plotting_selected:
         image_result = validate.run_image_checker(
             worktree,
             layout.root,
@@ -1308,6 +1525,40 @@ def _stage_validate(run: _Run) -> None:
     else:
         image_result = validate.ImageCheckResult(state="NOT_APPLICABLE")
         logger.info("Image check not applicable: no plotting tasks selected")
+    _finish_validation(run, image_result)
+
+
+def _check_image_checker(run: _Run) -> validate.ImageCheckResult:
+    """Check the submitted image checker once, and collect it if it is done.
+
+    Raises
+    ------
+    StillWaiting
+        If the job has not finished.
+    """
+    recorded = _mapping(run.status.get("image_check"))
+    result = validate.ImageCheckResult(
+        job_id=str(recorded.get("job_id") or ""),
+        stdout_path=str(recorded.get("stdout_path") or ""),
+        stderr_path=str(recorded.get("stderr_path") or ""),
+    )
+    outcome: JobOutcome | None = poll_job(result.job_id)
+    if outcome is None:
+        _keep_waiting(
+            run, "validate", run.args.max_wait_images, f"image check {result.job_id}"
+        )
+    assert outcome is not None
+    return validate.collect_image_checker(
+        result, outcome, run.zppy_worktree, run.layout.root, run.tag
+    )
+
+
+def _finish_validation(run: _Run, image_result: validate.ImageCheckResult) -> None:
+    """Record the validation results and decide whether the run passed."""
+    status = run.status
+    layout = run.layout
+    worktree: str = run.zppy_worktree
+    plotting_selected: bool = bool(set(run.tasks) & set(PLOTTING_TASKS))
     status["image_check"] = asdict(image_result)
 
     # A run is only promotable if it describes itself: the images it produced,
@@ -1315,7 +1566,9 @@ def _stage_validate(run: _Run) -> None:
     status["image_counts"] = (
         validate.write_image_lists(layout, run.cfgs) if plotting_selected else {}
     )
-    validate.capture_settings_baselines(worktree, layout, run.cfgs, zppy_env)
+    validate.capture_settings_baselines(
+        worktree, layout, run.cfgs, run.environment("zppy")
+    )
 
     validate.collect_artifacts(worktree, layout.root)
 
@@ -1326,7 +1579,12 @@ def _stage_validate(run: _Run) -> None:
             "Jobs with an unsatisfiable dependency were cancelled; check the "
             "status files of the upstream jobs that failed first.",
         )
-    if not sweep.passed or not all(result.passed for result in pytest_results):
+    sweep_passed: bool = bool(_mapping(status.get("status_sweep")).get("passed"))
+    tests_passed: bool = all(
+        result.get("returncode") == 0
+        for result in _sequence(status.get("pytest_results"))
+    )
+    if not sweep_passed or not tests_passed:
         raise StageError(
             "validation_failed",
             "Validation found failures; see the report for details.",
@@ -1409,7 +1667,12 @@ def _stage_report(run: _Run, stages_run: Sequence[str] = ()) -> None:
         if run.status.get("status_sweep"):
             _write_environment_viewers(run, diffs, note)
 
-    if "validate" in stages_run and str(run.status.get("stage")) not in FAILURE_STAGES:
+    # A --no-wait visit may have only the report left to do.
+    validated: bool = "validate" in stages_run or (
+        bool(getattr(run.args, "continuing", False))
+        and "validate" in _string_list(run.status.get("completed_stages"))
+    )
+    if validated and str(run.status.get("stage")) not in FAILURE_STAGES:
         run.status["stage"] = "passed"
     report = report_module.render_report(run.status, run.layout)
     json_path, markdown_path = report_module.write_report(report, run.layout.root)
@@ -1779,6 +2042,7 @@ _CONFIG_DESTINATIONS: Dict[str, str] = {
     "skip_unit_tests": "skip_unit_tests",
     "keep_worktrees": "keep_worktrees",
     "verbose": "verbose",
+    "no_wait": "no_wait",
 }
 _CONFIG_LIST_KEYS: Set[str] = {"cfg", "task", "pin_dependencies", "baseline"}
 _CONFIG_MAPPING_KEYS: Set[str] = {
@@ -1788,6 +2052,7 @@ _CONFIG_MAPPING_KEYS: Set[str] = {
     "existing_env",
 }
 _CONFIG_BOOLEAN_KEYS: Set[str] = {
+    "no_wait",
     "allow_existing_envs",
     "skip_unit_tests",
     "keep_worktrees",
@@ -1919,6 +2184,9 @@ def _build_parser(
         "--tag", default="", help="Resume an existing run with this tag."
     )
     parser.add_argument(
+        "--new-tag", default="", help="Name a new run exactly, instead of by time."
+    )
+    parser.add_argument(
         "--label", default="", help="Append a label to the default timestamped tag."
     )
     parser.add_argument(
@@ -2041,6 +2309,14 @@ def _build_parser(
         type=int,
         default=600,
         help="How often to check whether the queue has drained.",
+    )
+    parser.add_argument(
+        "--no-wait",
+        action="store_true",
+        help=(
+            "Never wait for SLURM: do what can be done now, save the progress and "
+            "exit. Repeat with --tag to continue from the first unfinished stage."
+        ),
     )
     parser.add_argument("--max-wait-submit", type=int, default=14400)
     parser.add_argument("--max-wait-bundles", type=int, default=3600)
