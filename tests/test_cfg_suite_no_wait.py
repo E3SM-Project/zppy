@@ -237,14 +237,12 @@ def test_a_run_whose_report_was_interrupted_gets_one(
 
 
 def test_a_new_tag_names_the_run_exactly(suite: _Suite) -> None:
-    args = automation._build_parser().parse_args(
-        ["--machine", "perlmutter", "--shared-root", str(suite.root)]
-        + ["--username", "me", "--new-tag", "20261225_weekly"]
-    )
-    assert automation._start_run(args).tag == "20261225_weekly"
-    args.tag = "tag"
+    options = ["--machine", "perlmutter", "--shared-root", str(suite.root)]
+    options += ["--username", "me", "--new-tag", "20261225_weekly"]
+    parse = automation._build_parser().parse_args
+    assert automation._start_run(parse(options)).tag == "20261225_weekly"
     with pytest.raises(ValueError, match="use one"):
-        automation._start_run(args)
+        automation._start_run(parse([*options, "--tag", "tag"]))
 
 
 def test_setup_steps_are_timed() -> None:
