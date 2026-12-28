@@ -63,6 +63,7 @@
 <li class="toctree-l3 current"><a class="current reference internal" href="#">e3sm_diags — E3SM Diagnostics</a><ul>
 <li class="toctree-l4"><a class="reference internal" href="#diagnostic-sets">Diagnostic sets</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#parameters">Parameters</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#rerunning-a-subset-of-diagnostics">Rerunning a subset of diagnostics</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#dependencies">Dependencies</a></li>
 </ul>
 </li>
@@ -680,6 +681,26 @@ model-vs-model sets.</p></td>
 <h3>Parameters at the top-level<a class="headerlink" href="#parameters-at-the-top-level" title="Link to this heading"></a></h3>
 <p>For top-level parameters, see <a class="reference internal" href="../parameters.html#parameters-top-level"><span class="std std-ref">top-level parameters</span></a>.</p>
 </section>
+</section>
+<section id="rerunning-a-subset-of-diagnostics">
+<h2>Rerunning a subset of diagnostics<a class="headerlink" href="#rerunning-a-subset-of-diagnostics" title="Link to this heading"></a></h2>
+<p>E3SM Diags lists a command to recreate each figure in the figure’s output
+metadata. To rerun a subset of diagnostics, copy that command and edit options
+such as <code class="docutils literal notranslate"><span class="pre">--variables</span></code>, <code class="docutils literal notranslate"><span class="pre">--seasons</span></code>, or <code class="docutils literal notranslate"><span class="pre">--regions</span></code>.</p>
+<p>For sets that use climatology files, <code class="docutils literal notranslate"><span class="pre">zppy</span></code> keeps a directory of links for
+each case and year range, and the data paths in the command point to it:
+<code class="docutils literal notranslate"><span class="pre">&lt;output&gt;/post/atm/&lt;grid&gt;/clim_links/&lt;case&gt;_&lt;years&gt;/</span></code>. In model-vs-model runs,
+the reference case has its own directory, <code class="docutils literal notranslate"><span class="pre">&lt;ref_name&gt;_&lt;ref_years&gt;_ref/</span></code>, in the
+same place. <code class="docutils literal notranslate"><span class="pre">&lt;grid&gt;</span></code> is the grid of the test case, also for reference links.</p>
+<p>Land and diurnal cycle climatologies follow the same pattern, under
+<code class="docutils literal notranslate"><span class="pre">post/lnd/&lt;grid&gt;/</span></code> and in <code class="docutils literal notranslate"><span class="pre">clim_&lt;climo_diurnal_frequency&gt;_links/</span></code>.</p>
+<p>The command works only while the original climatology files are still in place
+and readable.</p>
+<p>Jobs with the same <code class="docutils literal notranslate"><span class="pre">output</span></code>, grid, case name (or <code class="docutils literal notranslate"><span class="pre">ref_name</span></code>), and years share
+a directory of links. If a later job uses different files for them, for example
+reference data from another location, it changes the links to point to its own
+files. This also changes what a job that is still running, or a command recorded
+earlier, reads. Only the log of the later job has a warning.</p>
 </section>
 <section id="dependencies">
 <h2>Dependencies<a class="headerlink" href="#dependencies" title="Link to this heading"></a></h2>
