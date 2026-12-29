@@ -1,0 +1,257 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rendered scripts &mdash; zppy  documentation</title>
+      <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../../_static/documentation_options.js?v=5929fcd5"></script>
+      <script src="../../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../../genindex.html" />
+    <link rel="search" title="Search" href="../../search.html" />
+    <link rel="next" title="Manually testing zppy" href="manual_test.html" />
+    <link rel="prev" title="Tests" href="index.html" />
+    <link href="../../_static/style.css" rel="stylesheet" type="text/css">
+
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../../index.html" class="icon icon-home">
+            zppy
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <p class="caption" role="heading"><span class="caption-text">User Guide</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../user_guide/index.html">User Guide</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Developer Guide</span></p>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="../index.html">Developer Guide</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="../project-standards.html">Project Standards</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../contributing.html">Contributing to This Documentation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../parameters.html">Parameter checking &amp; inferring – for developers</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../provenance.html">Provenance (Developer Reference)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../tasks/index.html">Tasks (Developer Reference)</a></li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html">Tests</a><ul class="current">
+<li class="toctree-l3 current"><a class="current reference internal" href="#">Rendered scripts</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="#what-is-checked">What is checked</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#comparing-two-versions-of-zppy">Comparing two versions of zppy</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#why-there-are-no-snapshots">Why there are no snapshots</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#adding-a-scenario">Adding a scenario</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="manual_test.html">Manually testing zppy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="automated_test.html">Automated testing of zppy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="image_checking.html">Reviewing image checks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="update_expected_results.html">Updating expected results</a></li>
+<li class="toctree-l3"><a class="reference internal" href="cfg_suite_internals.html">Inside the cfg suite test</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../releases/index.html">How to Prepare a Release</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../new_task.html">Adding a new task</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../new_diags_set.html">Examples: Adding a new set to the E3SM Diagnostics task</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../archive/index.html">Archive</a></li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../../index.html">zppy</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="../index.html">Developer Guide</a></li>
+          <li class="breadcrumb-item"><a href="index.html">Tests</a></li>
+      <li class="breadcrumb-item active">Rendered scripts</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="../../_sources/dev_guide/tests/rendered_scripts.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="rendered-scripts">
+<span id="id1"></span><h1>Rendered scripts<a class="headerlink" href="#rendered-scripts" title="Link to this heading"></a></h1>
+<p><code class="docutils literal notranslate"><span class="pre">tests/rendering/</span></code> renders the scripts that <code class="docutils literal notranslate"><span class="pre">zppy</span></code> generates without an
+HPC machine: it runs <code class="docutils literal notranslate"><span class="pre">zppy</span></code>’s task functions in <code class="docutils literal notranslate"><span class="pre">dry_run</span></code> mode with made-up
+machine information in place of <code class="docutils literal notranslate"><span class="pre">mache</span></code>. <code class="docutils literal notranslate"><span class="pre">tests/test_rendered_scripts.py</span></code>
+checks the results along with the other unit tests, including in CI:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>pytest<span class="w"> </span>tests/test_rendered_scripts.py
+</pre></div>
+</div>
+<section id="what-is-checked">
+<h2>What is checked<a class="headerlink" href="#what-is-checked" title="Link to this heading"></a></h2>
+<p>Each scenario renders one configuration file from <code class="docutils literal notranslate"><span class="pre">tests/rendering/</span></code> as if
+<code class="docutils literal notranslate"><span class="pre">zppy</span></code> were run on a given machine:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">comprehensive_chrysalis</span></code>: <code class="docutils literal notranslate"><span class="pre">comprehensive.cfg</span></code>, which exercises as many
+branches of the templates as practical.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">machines_compy</span></code>, <code class="docutils literal notranslate"><span class="pre">machines_dane</span></code>, <code class="docutils literal notranslate"><span class="pre">machines_pm-cpu</span></code>: <code class="docutils literal notranslate"><span class="pre">machines.cfg</span></code>,
+one job per task, to cover the machine-specific parts of the templates.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">last_year_chrysalis</span></code>: <code class="docutils literal notranslate"><span class="pre">last_year.cfg</span></code> with <code class="docutils literal notranslate"><span class="pre">last_year</span> <span class="pre">=</span> <span class="pre">1986</span></code>.</p></li>
+</ul>
+<p>For every scenario, the tests check that each rendered script passes
+<code class="docutils literal notranslate"><span class="pre">bash</span> <span class="pre">-n</span></code>, that the Python files the scripts write (such as E3SM Diags’
+<code class="docutils literal notranslate"><span class="pre">e3sm.py</span></code>) compile, and that the MPAS-Analysis config files they write can be
+parsed.</p>
+<p>To test specific behavior, write a test that says what should be true of the
+scripts or of each job’s dependencies. <code class="docutils literal notranslate"><span class="pre">render_scenario</span></code> renders each
+scenario only once per test session:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">tests.rendering.scenarios</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">SCENARIOS_BY_NAME</span><span class="p">,</span>
+    <span class="n">read_dependencies</span><span class="p">,</span>
+    <span class="n">render_scenario</span><span class="p">,</span>
+<span class="p">)</span>
+
+<span class="n">files</span> <span class="o">=</span> <span class="n">render_scenario</span><span class="p">(</span><span class="n">SCENARIOS_BY_NAME</span><span class="p">[</span><span class="s2">"comprehensive_chrysalis"</span><span class="p">])</span>
+<span class="n">script</span> <span class="o">=</span> <span class="n">files</span><span class="p">[</span><span class="s2">"ilamb_1985-1986.bash"</span><span class="p">]</span>
+<span class="n">dependencies</span> <span class="o">=</span> <span class="n">read_dependencies</span><span class="p">(</span><span class="n">files</span><span class="p">)[</span><span class="s2">"ilamb_1985-1986"</span><span class="p">]</span>
+</pre></div>
+</div>
+</section>
+<section id="comparing-two-versions-of-zppy">
+<h2>Comparing two versions of zppy<a class="headerlink" href="#comparing-two-versions-of-zppy" title="Link to this heading"></a></h2>
+<p>To see how a change affects the generated scripts, or to show that a
+reorganization does not affect them, write the scripts from <code class="docutils literal notranslate"><span class="pre">main</span></code> and from
+your branch to two directories outside of the repository and compare them. Run
+each command from the top of a checkout of the version to render:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>tests.rendering<span class="w"> </span>/path/to/rendered_main<span class="w">    </span><span class="c1"># with main checked out</span>
+python<span class="w"> </span>-m<span class="w"> </span>tests.rendering<span class="w"> </span>/path/to/rendered_branch<span class="w">  </span><span class="c1"># with your branch</span>
+diff<span class="w"> </span>-r<span class="w"> </span>/path/to/rendered_main<span class="w"> </span>/path/to/rendered_branch
+</pre></div>
+</div>
+<p>Each directory also has a <code class="docutils literal notranslate"><span class="pre">dependencies.json</span></code> for each scenario, which lists
+the status files each job depends on. The temporary directory a scenario runs
+in is written as <code class="docutils literal notranslate"><span class="pre">/zppy_render</span></code>, so the results do not depend on where they
+were rendered.</p>
+</section>
+<section id="why-there-are-no-snapshots">
+<span id="no-rendered-script-snapshots"></span><h2>Why there are no snapshots<a class="headerlink" href="#why-there-are-no-snapshots" title="Link to this heading"></a></h2>
+<p>Please do not add tests that compare the rendered scripts with copies checked
+into the repository (snapshot or “golden file” tests). We tried this in
+<a class="reference external" href="https://github.com/E3SM-Project/zppy/pull/908">#908</a> and removed it before
+merging:</p>
+<ul class="simple">
+<li><p>It was large: about 57,000 lines, mostly near-copies of the same 11
+templates, for a test of a few hundred lines.</p></li>
+<li><p>It needed constant upkeep. More than a third of the pull requests merged in
+2026 changed a template, and one that changed about 100 lines of the E3SM
+Diags template changed more than 600 lines of snapshots.</p></li>
+<li><p>It failed when nothing was wrong. A rebase that left the snapshots out of
+date broke CI, and separate bug fixes changed the same snapshot files.</p></li>
+<li><p>It did not say what was wrong. A snapshot test cannot tell an intended change
+from a bug, and the snapshots recorded existing bugs as the expected output.
+Once regenerating them is routine, a new bug is easily accepted too.</p></li>
+</ul>
+<p>Keeping fewer snapshots makes the first problem smaller but not the others. A
+test of specific behavior explains itself when it fails, and comparing two
+versions as described above shows every change without storing anything.</p>
+<p><code class="docutils literal notranslate"><span class="pre">tests/integration/test_bash_generation.py</span></code> does compare the scripts from one
+configuration with expected files, but those are kept on the HPC machines, not
+in the repository.</p>
+</section>
+<section id="adding-a-scenario">
+<h2>Adding a scenario<a class="headerlink" href="#adding-a-scenario" title="Link to this heading"></a></h2>
+<p>Add a configuration file to <code class="docutils literal notranslate"><span class="pre">tests/rendering/</span></code> (or reuse one) and add a
+<code class="docutils literal notranslate"><span class="pre">Scenario</span></code> to <code class="docutils literal notranslate"><span class="pre">SCENARIOS</span></code> in <code class="docutils literal notranslate"><span class="pre">tests/rendering/scenarios.py</span></code>. To render
+for a machine that is not yet in <code class="docutils literal notranslate"><span class="pre">MACHINES</span></code>, add its paths from <code class="docutils literal notranslate"><span class="pre">mache</span></code>’s
+machine config file.</p>
+</section>
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="index.html" class="btn btn-neutral float-left" title="Tests" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="manual_test.html" class="btn btn-neutral float-right" title="Manually testing zppy" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2021, E3SM.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  
+<div class="rst-versions" data-toggle="rst-versions" role="note" aria-label="versions">
+  <span class="rst-current-version" data-toggle="rst-current-version">
+    <span class="fa fa-book"> Other Versions</span>
+    v: main
+    <span class="fa fa-caret-down"></span>
+  </span>
+  <div class="rst-other-versions">
+    <dl>
+      <dt>Tags</dt>
+      <dd><a href="../../../v1.0.0/index.html">v1.0.0</a></dd>
+      <dd><a href="../../../v1.1.0/index.html">v1.1.0</a></dd>
+      <dd><a href="../../../v2.0.0/index.html">v2.0.0</a></dd>
+      <dd><a href="../../../v2.1.0/index.html">v2.1.0</a></dd>
+      <dd><a href="../../../v2.2.0/index.html">v2.2.0</a></dd>
+      <dd><a href="../../../v2.3.0/index.html">v2.3.0</a></dd>
+      <dd><a href="../../../v2.3.1/index.html">v2.3.1</a></dd>
+      <dd><a href="../../../v2.4.0/index.html">v2.4.0</a></dd>
+      <dd><a href="../../../v2.5.0/index.html">v2.5.0</a></dd>
+      <dd><a href="../../../v3.0.0/index.html">v3.0.0</a></dd>
+      <dd><a href="../../../v3.1.0/index.html">v3.1.0</a></dd>
+      <dd><a href="../../../v3.2.0/index.html">v3.2.0</a></dd>
+      <dd><a href="../../../v3.3.0/index.html">v3.3.0</a></dd>
+    </dl>
+    <dl>
+      <dt>Branches</dt>
+      <dd><a href="rendered_scripts.html">main</a></dd>
+    </dl>
+  </div>
+</div><script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>
