@@ -48,8 +48,8 @@ These 3 parameters are specific to the ``climo`` task:
    * - ``climo_jobs``
      - No
      - ``0``
-     - Number of simultaneous ``ncclimo`` jobs. ``0`` uses ``ncclimo``'s
-       default.
+     - Number of months ``ncclimo`` processes at the same time for monthly
+       climatologies: 1, 2, 3, 4, 6 or 12. ``0`` uses the number of nodes.
    * - ``input_component``
      - No
      - ``""``

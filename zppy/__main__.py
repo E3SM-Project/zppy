@@ -319,7 +319,9 @@ def _set_default_www(machine_info: MachineInfo, config: ConfigObj) -> None:
     config["default"]["www"] = infer_simboard_www(machine_info, config, case_group)
 
 
-def _launch_scripts(config: ConfigObj, script_dir, job_ids_file, plugins) -> None:
+def _launch_scripts(
+    config: ConfigObj, script_dir, job_ids_file, plugins
+) -> List[Bundle]:
     existing_bundles: List[Bundle] = []
 
     # predefined bundles
@@ -386,3 +388,5 @@ def _launch_scripts(config: ConfigObj, script_dir, job_ids_file, plugins) -> Non
                 fail_on_dependency_skip=config["default"]["fail_on_dependency_skip"],
                 scheduler=config["default"]["scheduler"],
             )
+
+    return existing_bundles
