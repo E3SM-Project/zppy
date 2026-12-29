@@ -91,6 +91,14 @@ These 9 parameters are specific to the ``ts`` task.
        EAMxx. When left empty, ``zppy`` derives it at run time from the run's
        own output.
 
+Global averages
+~~~~~~~~~~~~~~~
+
+With ``mapping_file = "glb"``, only horizontal variables (time and horizontal
+dimensions only) can be averaged. ``zppy`` checks the requested ``vars`` against
+the input files and skips the others, such as ``U``, with a warning in the job's
+output file. With ``vars = ""``, all horizontal variables are averaged.
+
 Parameters at the top-level
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
