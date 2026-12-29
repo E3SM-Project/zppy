@@ -49,15 +49,8 @@ fi
 {%- endraw %}
 {%- endif %}
 
-{% if mapping_file == 'glb' -%}
+
 vars={{ vars }}
-# https://unix.stackexchange.com/questions/237297/the-fastest-way-to-remove-a-string-in-a-variable
-# https://stackoverflow.com/questions/26457052/remove-a-substring-from-a-bash-variable
-# Remove U, since it is a 3D variable and thus will not work with rgn_avg
-vars=${vars//,U}
-{%- else %}
-vars={{ vars }}
-{%- endif %}
 
 ls {{ case }}.{{ input_files }}.????-*.nc > input.txt
 if grep -q "*" input.txt; then
@@ -66,6 +59,35 @@ if grep -q "*" input.txt; then
   echo 'ERROR (1)' > {{ prefix }}.status
   exit 1
 fi
+{%- if mapping_file == 'glb' and vars != '' %}
+
+# Only horizontal variables can be averaged, so skip requested variables that
+# have other dimensions. Names missing from the file are kept: ncclimo reports them.
+first_file=`head -n 1 input.txt`
+if ! horizontal_vars=`run_nco ncks --lst_hrz ${first_file} 2> /dev/null`; then
+  horizontal_vars=''
+  echo 'WARNING: this NCO version cannot list horizontal variables. Skipping only U.'
+fi
+kept_vars=''
+for var in ${vars//,/ }
+do
+  if [[ -z "${horizontal_vars}" ]]; then
+    [[ "${var}" == 'U' ]] && continue
+  elif [[ ",${horizontal_vars}," != *",${var},"* ]] && \
+    run_nco ncks -m -v ${var} ${first_file} > /dev/null 2>&1; then
+    echo "WARNING: skipping ${var}: it is not a horizontal variable, so it has no global average."
+    continue
+  fi
+  kept_vars=${kept_vars:+${kept_vars},}${var}
+done
+vars=${kept_vars}
+if [[ -z "${vars}" ]]; then
+  cd {{ scriptDir }}
+  echo 'None of the requested vars can be averaged globally: {{ vars }}'
+  echo 'ERROR (8)' > {{ prefix }}.status
+  exit 8
+fi
+{%- endif %}
 # Generate time series files
 # If the user-defined parameter "vars" is "", then ${vars}, defined above, will be too.
 cat input.txt | run_nco ncclimo \
