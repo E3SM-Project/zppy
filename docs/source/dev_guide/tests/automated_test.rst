@@ -584,8 +584,64 @@ with them:
     git worktree list          # In each repository.
     conda env list | grep test-
 
-Running it on a schedule
-========================
+Running it every week on Perlmutter
+===================================
+
+NERSC limits a ``scrontab`` job to a day, and a run takes longer than that,
+mostly waiting in the queue. ``perlmutter-controller.sh`` therefore runs for a
+few minutes every hour: it starts a run when one is due (Fridays at 18:00
+Pacific by default), or advances the current one and exits. Results are normally
+ready by Monday morning.
+
+1. Create a directory outside scratch, which is purged, and copy the two
+   settings files into it. Set the wait limits the template suggests: the
+   defaults are too short for Perlmutter's queues.
+
+   .. code-block:: bash
+
+       mkdir -p ~/zppy-schedule
+       cp tests/cfg_suite/perlmutter-schedule.env.template ~/zppy-schedule/schedule.env
+       cp tests/cfg_suite/cfg-suite.example.cfg ~/zppy-schedule/cfg-suite.cfg
+       $EDITOR ~/zppy-schedule/schedule.env ~/zppy-schedule/cfg-suite.cfg
+
+2. Install the schedule. Other ``scrontab`` entries are left alone.
+
+   .. code-block:: bash
+
+       tests/cfg_suite/perlmutter-controller.sh ~/zppy-schedule/schedule.env install
+
+3. Check on it, from any login node:
+
+   .. code-block:: bash
+
+       ~/zppy-schedule/perlmutter-controller.sh ~/zppy-schedule/schedule.env status
+       ~/zppy-schedule/perlmutter-controller.sh ~/zppy-schedule/schedule.env logs
+
+``start`` begins a run now instead of waiting for the next one, and ``remove``
+uninstalls the schedule without touching running jobs or results. Run
+``install`` again after changing ``perlmutter-controller.sh`` or the account.
+
+Runs that fail or have image differences can be posted to zppy's
+`Main Branch Complete Run Reports (NERSC)
+<https://github.com/E3SM-Project/zppy/discussions>`_ discussions; a clean run is
+not posted. Log in with ``gh auth login``, set ``GH_COMMAND`` to the full path of
+``gh`` and ``POST_REPORTS`` to ``true``. Posts appear under that login's name. To
+see a post without sending it:
+
+.. code-block:: bash
+
+    ~/zppy-schedule/perlmutter-controller.sh ~/zppy-schedule/schedule.env preview <tag>
+
+To advance a run by hand in the same way, without a schedule, pass
+``--no-wait``. It never waits for SLURM; repeat it with ``--tag`` to continue
+from the first unfinished stage:
+
+.. code-block:: bash
+
+    python -m tests.cfg_suite.automation --config <cfg> --no-wait --tag <tag>
+
+Running it on a schedule on Chrysalis
+=====================================
 
 ``tests/cfg_suite/`` carries a controller and a crontab template. Keep the
 automation INI and controller environment file outside the repository. The

@@ -1,0 +1,12 @@
+# zppy's weekly cfg suite test. An hourly visit starts or advances the run; the
+# start time is in the settings file, in Pacific time.
+#SCRON --job-name=zppy_cfg_suite
+#SCRON --account={{ACCOUNT}}
+#SCRON --qos=cron
+#SCRON --constraint=cron
+#SCRON --time=00:30:00
+#SCRON --cpus-per-task=2
+#SCRON --mem-per-cpu=2G
+#SCRON --output={{LOG_FILE}}
+#SCRON --open-mode=append
+0 * * * * {{CONTROLLER}} {{CONFIG_FILE}}

@@ -326,10 +326,41 @@ def run_image_checker(
     max_wait: int = 7200,
     environment: Environment | None = None,
 ) -> ImageCheckResult:
-    """Submit the image checker as a batch job and wait for it.
+    """Submit the image checker as a batch job and wait for it."""
+    result = submit_image_checker(
+        workdir,
+        results_dir,
+        tag,
+        machine,
+        env_name,
+        conda_profile,
+        account=account,
+        environment=environment,
+    )
+    if not result.job_id:
+        return result
+    outcome: JobOutcome = wait_for_job(
+        result.job_id, check_interval=check_interval, max_wait=max_wait
+    )
+    return collect_image_checker(result, outcome, workdir, results_dir, tag)
+
+
+def submit_image_checker(
+    workdir: str,
+    results_dir: str,
+    tag: str,
+    machine: MachineProfile,
+    env_name: str,
+    conda_profile: str,
+    *,
+    account: str = "",
+    environment: Environment | None = None,
+) -> ImageCheckResult:
+    """Submit the image checker as a batch job, without waiting for it.
 
     The image checker needs a compute node for multiprocessing, which is why it
-    was historically the one step left to run by hand.
+    was historically the one step left to run by hand. The result has no job ID
+    if the submission failed.
     """
     os.makedirs(results_dir, exist_ok=True)
     script_path: str = os.path.join(results_dir, f"image_checker_{tag}.sbatch")
@@ -366,10 +397,18 @@ def run_image_checker(
 
     result.stdout_path = f"{output_prefix}.o{result.job_id}"
     result.stderr_path = f"{output_prefix}.e{result.job_id}"
+    result.state = "SUBMITTED"
+    return result
 
-    outcome: JobOutcome = wait_for_job(
-        result.job_id, check_interval=check_interval, max_wait=max_wait
-    )
+
+def collect_image_checker(
+    result: ImageCheckResult,
+    outcome: JobOutcome,
+    workdir: str,
+    results_dir: str,
+    tag: str,
+) -> ImageCheckResult:
+    """Record a finished image checker's outcome, summary and severities."""
     result.state = outcome.state
     result.exit_code = outcome.exit_code
 
