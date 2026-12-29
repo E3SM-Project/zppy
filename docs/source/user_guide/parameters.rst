@@ -96,7 +96,7 @@ There are 6 output-specific parameters:
 
 **Machine specifics**
 
-There are 10 machine-specific parameters:
+There are 11 machine-specific parameters:
 
 .. list-table::
    :header-rows: 1
@@ -147,6 +147,12 @@ There are 10 machine-specific parameters:
      - No
      - ``""``
      - If you have access to a node reservation, specify it here.
+   * - ``scheduler``
+     - No
+     - ``"slurm"``
+     - The batch scheduler jobs are submitted to. Only ``"slurm"`` is
+       supported so far. Set it in ``[default]``, since every job of a run,
+       including bundles, uses the same scheduler.
    * - ``walltime``
      - No
      - ``"02:00:00"``

@@ -8,7 +8,7 @@ fi
 cd {{ scriptDir }}
 
 # Get jobid
-id=${SLURM_JOBID}
+id={{ {"slurm": "${SLURM_JOBID}"}[scheduler or "slurm"] }}
 
 # Update status file
 STARTTIME=$(date +%s)

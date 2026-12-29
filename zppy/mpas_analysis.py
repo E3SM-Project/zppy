@@ -151,9 +151,10 @@ def mpas_analysis(config: ConfigObj, script_dir: str, existing_bundles, job_ids_
                         job_ids_file,
                         dependFiles=dependencies,
                         fail_on_dependency_skip=c["fail_on_dependency_skip"],
+                        scheduler=c["scheduler"],
                     )
 
-                    # Note that this line should still be executed even if jobid == -1
+                    # Note that this line should still be executed even if the job was not submitted
                     # The later MPAS-Analysis tasks still depend on this task (and thus will also fail).
                     # Add to the dependency list
                     carried_over_dependencies.append(status_file)

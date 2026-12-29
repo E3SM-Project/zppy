@@ -1,5 +1,5 @@
 #!/bin/bash
-{% include 'inclusions/slurm_header.bash' %}
+{% include 'inclusions/batch_header.bash' %}
 
 {# For SLURM, match CPU allocation to E3SM Diags multiprocessing. #}
 {% set cpus_per_task = (num_workers if multiprocessing else 1) %}

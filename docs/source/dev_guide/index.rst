@@ -16,4 +16,5 @@ This guide covers everything needed to develop, test, and release ``zppy``.
    releases/index
    new_task
    new_diags_set
+   new_scheduler
    archive/index

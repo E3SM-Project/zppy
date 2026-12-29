@@ -386,6 +386,7 @@ def _launch_scripts(
                 job_ids_file,
                 dependFiles=list(b.dependencies_external),
                 fail_on_dependency_skip=config["default"]["fail_on_dependency_skip"],
+                scheduler=config["default"]["scheduler"],
             )
 
     return existing_bundles
